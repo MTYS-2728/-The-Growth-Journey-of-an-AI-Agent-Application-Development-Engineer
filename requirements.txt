@@ -1,0 +1,8 @@
+# 运行与打包依赖（Python 3.13）
+pywebview>=6.0
+pyinstaller>=6.10
+
+# 仅开发/验证用
+pytest>=7.0
+playwright>=1.45
+pillow>=10.0

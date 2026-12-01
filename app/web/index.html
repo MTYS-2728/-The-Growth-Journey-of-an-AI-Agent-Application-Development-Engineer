@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AgentPath · AI Agent 工程师技能清单</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%235B7CFF'/%3E%3Cpath d='M10 21.5V13l6-3.6 6 3.6v8.5' stroke='white' stroke-width='2' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='20' r='2.2' fill='white'/%3E%3C/svg%3E" />
+  <!-- 第三方样式先加载，项目样式后加载，否则表格/代码块的自定义样式会被覆盖 -->
+  <link rel="stylesheet" href="vendor/toastui/toastui-editor.min.css" />
+  <link rel="stylesheet" href="css/base.css" />
+  <link rel="stylesheet" href="css/layout.css" />
+  <link rel="stylesheet" href="css/components.css" />
+  <link rel="stylesheet" href="css/views.css" />
+</head>
+<body>
+  <div class="app" id="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">
+          <svg viewBox="0 0 32 32" width="34" height="34" aria-hidden="true">
+            <rect x="2" y="2" width="28" height="28" rx="9" fill="url(#g1)"/>
+            <path d="M10 21.5V13l6-3.6 6 3.6v8.5" stroke="#fff" stroke-width="2"
+                  fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="16" cy="20" r="2.2" fill="#fff"/>
+            <defs>
+              <linearGradient id="g1" x1="0" y1="0" x2="32" y2="32">
+                <stop offset="0" stop-color="#5B7CFF"/>
+                <stop offset="1" stop-color="#8B6CF0"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <strong>AgentPath</strong>
+          <span>技能清单</span>
+        </div>
+      </div>
+
+      <nav class="nav" id="nav">
+        <button class="nav-item" data-view="dashboard" title="总览">
+          <span class="nav-ico">◈</span><span>总览</span>
+        </button>
+        <button class="nav-item" data-view="techs" title="技术栈">
+          <span class="nav-ico">◫</span><span>技术栈</span>
+        </button>
+        <button class="nav-item" data-view="points" title="知识点">
+          <span class="nav-ico">☑</span><span>知识点</span>
+        </button>
+        <button class="nav-item" data-view="projects" title="个人项目">
+          <span class="nav-ico">◰</span><span>个人项目</span>
+        </button>
+        <button class="nav-item" data-view="resume" title="个人简历">
+          <span class="nav-ico">▤</span><span>个人简历</span>
+        </button>
+        <button class="nav-item" data-view="hobbies" title="其他技能">
+          <span class="nav-ico">✧</span><span>其他技能</span>
+        </button>
+        <button class="nav-item" data-view="ai" title="AI 评估">
+          <span class="nav-ico">✦</span><span>AI 评估</span>
+        </button>
+        <button class="nav-item" data-view="library" title="资料库">
+          <span class="nav-ico">◧</span><span>资料库</span>
+        </button>
+        <button class="nav-item" data-view="settings" title="参数评定">
+          <span class="nav-ico">⚙</span><span>参数评定</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="mini-score">
+          <span>当前得分</span>
+          <strong id="side-score">0.0</strong>
+        </div>
+        <div class="mini-bar"><i id="side-bar" style="width:0%"></i></div>
+        <p class="mini-hint" id="side-level">L1 · 刚起步</p>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-title">
+          <h1 id="page-title">总览</h1>
+          <p id="page-sub">六大领域 · 完成情况一目了然</p>
+        </div>
+        <div class="topbar-actions" id="topbar-actions"></div>
+      </header>
+      <section class="content" id="content"></section>
+    </main>
+  </div>
+
+  <div class="toast-host" id="toast-host"></div>
+  <div class="modal-host" id="modal-host" hidden></div>
+
+  <script src="vendor/toastui/toastui-editor-all.min.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.idea/
+*.iml
+data/
+dist/
+build/work/
+release/
+.tmp/
+*.spec.bak
+.env
+*.db
+*.db-wal
+*.db-shm
+*.log
+# 对话归档与需求记录含个人原话，不进版本库、也不打进 exe
+docs/prompts/
+docs/07-需求与变更记录.md

@@ -1,0 +1,489 @@
+"""资料库：领域 / 技术栈 / 资料·笔记。
+
+学习资料和笔记挂在**技术栈**上（一个技术栈一套），知识点只作为清单条目，
+不再为每个知识点单独建目录。
+"""
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+from datetime import datetime
+from functools import lru_cache
+from pathlib import Path
+
+from app import config
+from app.db.connection import query
+
+DOC_NAME = "资料.md"
+NOTE_NAME = "笔记.md"
+UNCATEGORIZED = "_未分类"
+
+UPLOAD_EXTS = {".md", ".txt", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp",
+               ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".zip", ".rar",
+               ".xmind", ".json", ".csv", ".log", ".py", ".js", ".css", ".html", ".sql"}
+MAX_UPLOAD = 20 * 1024 * 1024
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
+
+_BAD_CHARS = re.compile(r'[\\/:*?"<>|\r\n\t]')
+
+
+@lru_cache(maxsize=8)
+def _resolved_root(path_str: str) -> Path:
+    return Path(path_str).resolve()
+
+
+def _root() -> Path:
+    """根目录按路径缓存 resolve 结果：Windows 上每次约 2ms，
+    而资料树里每个文件节点都会调用一次。"""
+    return _resolved_root(str(config.library_dir()))
+
+
+def _safe(name: str, limit: int = 48) -> str:
+    cleaned = _BAD_CHARS.sub("-", str(name or "").strip())
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
+    return (cleaned or "未命名")[:limit]
+
+
+def _resolve(rel: str) -> Path:
+    rel = (rel or "").replace("\\", "/").strip("/")
+    root = _root()
+    target = (root / rel).resolve() if rel else root
+    if target != root and not target.is_relative_to(root):
+        raise ValueError("路径不合法")
+    return target
+
+
+def _rel(path: Path) -> str:
+    return path.relative_to(_root()).as_posix()
+
+
+# ---------------------------------------------------------------- 目录维护
+def _tech_rows() -> list[dict]:
+    return [dict(r) for r in query(
+        "SELECT t.id, t.name, d.name AS domain_name"
+        " FROM tech t LEFT JOIN domain d ON d.code = t.domain"
+        " ORDER BY d.sort_order, t.sort_order, t.id"
+    )]
+
+
+def tech_dir_of(row: dict) -> str:
+    domain = _safe(row.get("domain_name") or "未分类领域", 24)
+    tech = _safe(row["name"], 32)
+    return f"{domain}/{tech}"
+
+
+def rename_domain_dir(old_name: str, new_name: str) -> bool:
+    """领域改名时同步移动资料目录；目录不存在则跳过。"""
+    root = _root()
+    src = root / _safe(old_name, 24)
+    dst = root / _safe(new_name, 24)
+    if src == dst or not src.is_dir():
+        return False
+    if dst.exists():
+        raise ValueError(f"资料库里已经有同名目录「{new_name}」，请换一个名字")
+    src.rename(dst)
+    return True
+
+
+def rename_tech_dir(domain_name: str, old_name: str, new_name: str) -> bool:
+    """技术栈改名时同步移动它的资料目录。"""
+    base = _root() / _safe(domain_name, 24)
+    src = base / _safe(old_name, 32)
+    dst = base / _safe(new_name, 32)
+    if src == dst or not src.is_dir():
+        return False
+    if dst.exists():
+        raise ValueError(f"这个领域下已经有同名资料目录「{new_name}」")
+    src.rename(dst)
+    return True
+
+
+def _ensure_tech_dir(row: dict) -> dict:
+    rel_dir = tech_dir_of(row)
+    folder = _root() / rel_dir
+    folder.mkdir(parents=True, exist_ok=True)
+    doc = folder / DOC_NAME
+    note = folder / NOTE_NAME
+    if not doc.exists():
+        doc.write_text(_doc_template(row["name"], row.get("domain_name") or ""), encoding="utf-8")
+    if not note.exists():
+        note.write_text(_note_template(row["name"]), encoding="utf-8")
+    return {"dir": rel_dir, "doc": f"{rel_dir}/{DOC_NAME}", "note": f"{rel_dir}/{NOTE_NAME}"}
+
+
+def ensure_all() -> dict:
+    created = 0
+    rows = _tech_rows()
+    for row in rows:
+        if not (_root() / tech_dir_of(row)).exists():
+            created += 1
+        _ensure_tech_dir(row)
+    _archive_legacy()
+    return {"created": created, "techs": len(rows)}
+
+
+def ensure_for_tech(tech_id: int) -> dict:
+    for row in _tech_rows():
+        if row["id"] == tech_id:
+            return _ensure_tech_dir(row)
+    return {}
+
+
+def tech_files(tech_id: int) -> dict:
+    return ensure_for_tech(tech_id)
+
+
+def _archive_legacy() -> None:
+    root = _root()
+    target = root / UNCATEGORIZED
+    for name in ("study", "notes"):
+        src = root / name
+        if not src.is_dir():
+            continue
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+            dest = target / name
+            if dest.exists():
+                for item in list(src.rglob("*")):
+                    if item.is_file():
+                        out = dest / item.relative_to(src)
+                        out.parent.mkdir(parents=True, exist_ok=True)
+                        if not out.exists():
+                            out.write_bytes(item.read_bytes())
+                _rmdir_quiet(src)
+            else:
+                src.rename(dest)
+        except OSError:
+            continue
+
+
+def _rmdir_quiet(path: Path) -> None:
+    for item in sorted(path.rglob("*"), reverse=True):
+        try:
+            item.rmdir() if item.is_dir() else item.unlink()
+        except OSError:
+            pass
+    try:
+        path.rmdir()
+    except OSError:
+        pass
+
+
+def _doc_template(tech: str, domain: str) -> str:
+    return (f"# {tech} · 资料\n\n"
+            f"> {domain}\n\n"
+            "## 这个技术栈解决什么问题\n\n\n"
+            "## 核心概念\n\n- \n\n"
+            "## 常用命令 / 代码片段\n\n```\n\n```\n\n"
+            "## 踩过的坑\n\n- \n\n"
+            "## 参考链接\n\n- \n")
+
+
+def _note_template(tech: str) -> str:
+    return (f"# {tech} · 笔记\n\n"
+            "## 我的理解\n\n\n"
+            "## 和已知知识的联系\n\n\n"
+            "## 待解决\n\n")
+
+
+# ---------------------------------------------------------------- 树
+def _file_node(path: Path) -> dict:
+    st = path.stat()
+    return {"name": path.name, "path": _rel(path), "type": "file",
+            "size": st.st_size,
+            "mtime": datetime.fromtimestamp(st.st_mtime).strftime("%m-%d %H:%M")}
+
+
+def tree() -> dict:
+    root = _root()
+    groups: dict[str, dict] = {}
+
+    for row in _tech_rows():
+        domain = row.get("domain_name") or "未分类领域"
+        rel_dir = tech_dir_of(row)
+        group = groups.setdefault(domain, {"key": domain, "label": domain,
+                                           "path": _safe(domain, 24), "type": "dir",
+                                           "children": []})
+        folder = root / rel_dir
+        files = []
+        if folder.is_dir():
+            for name in (DOC_NAME, NOTE_NAME):
+                path = folder / name
+                if path.exists():
+                    files.append(_file_node(path))
+            for extra in sorted(folder.iterdir()):
+                if extra.name in (DOC_NAME, NOTE_NAME) or extra.name.startswith("."):
+                    continue
+                # 手动放进目录的文件（例如 .xmind）也要列出来，不能只认上传白名单
+                if extra.is_file() and not extra.name.startswith("~$"):
+                    node = _file_node(extra)
+                    node["attachment"] = True
+                    files.append(node)
+
+        group["children"].append({
+            "name": row["name"], "path": rel_dir, "type": "dir",
+            "children": files, "tech_id": row["id"],
+        })
+
+    result = list(groups.values())
+
+    docs = config.docs_dir()
+    if docs.is_dir():
+        kids = _walk_tree(docs)
+        if kids:
+            result.insert(0, {"key": "_docs", "label": "软件说明", "path": "_说明",
+                              "type": "dir", "children": kids})
+
+    legacy = root / UNCATEGORIZED
+    if legacy.is_dir():
+        kids = _walk_tree(legacy)
+        if kids:
+            result.append({"key": UNCATEGORIZED, "label": "未分类（旧版资料）",
+                           "path": UNCATEGORIZED, "type": "dir", "children": kids})
+    return {"groups": result}
+
+
+def _walk_tree(path: Path, depth: int = 0) -> list[dict]:
+    if depth > 6:
+        return []
+    items = []
+    try:
+        entries = sorted(path.iterdir(), key=lambda p: (p.is_file(), p.name.lower()))
+    except OSError:
+        return []
+    for entry in entries:
+        if entry.name.startswith("."):
+            continue
+        if entry.is_dir():
+            items.append({"name": entry.name, "path": _rel(entry), "type": "dir",
+                          "children": _walk_tree(entry, depth + 1)})
+        elif entry.is_file() and not entry.name.startswith("~$"):
+            # 除 .md 外的附件（图片 / PDF / XMind / 压缩包…）也要出现在目录里，
+            # 否则用户把文件放进资料库却看不到。
+            items.append(_file_node(entry))
+    return items
+
+
+# ---------------------------------------------------------------- 读写
+_TEXT_SUFFIXES = {
+    ".md", ".txt", ".json", ".csv", ".log", ".py", ".js", ".css", ".html", ".sql",
+    ".xml", ".yml", ".yaml", ".ini", ".bat", ".sh", ".java", ".c", ".cpp", ".h",
+    ".ts", ".vue", ".go", ".rs", ".toml",
+}
+_TEXT_MAX = 2 * 1024 * 1024
+
+
+def _decode_text(path: Path) -> str:
+    """兼容 WPS/记事本另存的 UTF-8 BOM 与 GBK 中文 md，避免整篇乱码。"""
+    raw = path.read_bytes()
+    for enc in ("utf-8-sig", "gb18030"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    raise ValueError("文件不是 UTF-8 / GBK 文本编码，无法预览")
+
+
+def read(rel: str) -> dict:
+    path = _resolve(rel)
+    if not path.is_file():
+        raise FileNotFoundError("文件不存在")
+    if path.suffix.lower() not in _TEXT_SUFFIXES:
+        raise ValueError("这个类型不是文本文件，无法按文本预览")
+    if path.stat().st_size > _TEXT_MAX:
+        raise ValueError("文件超过 2MB，请用系统程序打开")
+    return {
+        "path": _rel(path),
+        "name": path.name,
+        "content": _decode_text(path),
+        "mtime": datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M"),
+    }
+
+
+# 可在软件内直接渲染的二进制类型
+_PREVIEW_BINARY = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".pdf"}
+
+
+def read_binary(rel: str) -> tuple[bytes, str]:
+    """给 <img> / <iframe> 用的原始字节流，只允许图片与 PDF。"""
+    import mimetypes
+
+    path = _resolve(rel)
+    if not path.is_file():
+        raise FileNotFoundError("文件不存在")
+    if path.suffix.lower() not in _PREVIEW_BINARY:
+        raise ValueError("这个类型不支持直接预览")
+    if path.stat().st_size > 80 * 1024 * 1024:
+        raise ValueError("文件太大，请用系统程序打开")
+    ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    if ctype.startswith("text/"):
+        ctype += "; charset=utf-8"
+    return path.read_bytes(), ctype
+
+
+def _walk_topic(topic: dict, level: int, out: list) -> None:
+    if len(out) > 4000:
+        return
+    title = str(topic.get("title") or "").strip()
+    if title:
+        out.append({"level": level, "title": title})
+    for child in ((topic.get("children") or {}).get("attached") or []):
+        _walk_topic(child, level + 1, out)
+
+
+def _walk_xml_topic(node, level: int, out: list) -> None:
+    if len(out) > 4000:
+        return
+    title_el = node.find("title")
+    title = (title_el.text or "").strip() if title_el is not None else ""
+    if title:
+        out.append({"level": level, "title": title})
+    for topic in node.findall("children/topics/topic"):
+        _walk_xml_topic(topic, level + 1, out)
+
+
+def xmind_outline(rel: str) -> dict:
+    """把 .xmind（本质是 zip）里的脑图标题读出来，软件内给一份只读大纲。"""
+    import json as _json
+    import zipfile
+    from xml.etree import ElementTree
+
+    path = _resolve(rel)
+    if not path.is_file():
+        raise FileNotFoundError("文件不存在")
+    if path.suffix.lower() != ".xmind":
+        raise ValueError("不是 XMind 文件")
+
+    items: list[dict] = []
+    try:
+        with zipfile.ZipFile(path) as zf:
+            names = set(zf.namelist())
+            if "content.json" in names:
+                sheets = _json.loads(zf.read("content.json").decode("utf-8"))
+                for sheet in (sheets if isinstance(sheets, list) else [sheets]):
+                    items.append({"level": 0, "title": str(sheet.get("title") or "画布")})
+                    _walk_topic(sheet.get("rootTopic") or {}, 1, items)
+            elif "content.xml" in names:
+                root = ElementTree.fromstring(zf.read("content.xml"))
+                for sheet in root.iter("sheet"):
+                    name_el = sheet.find("title")
+                    items.append({"level": 0,
+                                  "title": (name_el.text if name_el is not None else None) or "画布"})
+                    for topic in sheet.findall("topic"):
+                        _walk_xml_topic(topic, 1, items)
+            else:
+                raise ValueError("这个 XMind 文件里没有可读内容")
+    except zipfile.BadZipFile:
+        raise ValueError("不是有效的 XMind 文件") from None
+
+    if not items:
+        raise ValueError("这个 XMind 文件里没有可读内容")
+    return {"items": items, "total": len(items)}
+
+
+def save(rel: str, content: str) -> dict:
+    if not (rel or "").strip():
+        raise ValueError("请指定要保存的文件路径")
+    # 与读取上限保持一致：长文档（例如整本 408 资料）也能保存，不然只能看不能改
+    if len(content.encode("utf-8")) > _TEXT_MAX:
+        raise ValueError("文件太大（上限 2MB）")
+    path = _resolve(rel)
+    if path.exists() and path.is_dir():
+        raise ValueError("目标是文件夹")
+    if path.suffix.lower() != ".md":
+        raise ValueError("只支持 .md 文件")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    return {"path": _rel(path), "size": path.stat().st_size}
+
+
+def reveal(rel: str) -> dict:
+    target = _resolve(rel)
+    folder = target if target.is_dir() else target.parent
+    if not folder.exists():
+        raise FileNotFoundError("目录不存在")
+    if os.name == "nt":
+        subprocess.Popen(["explorer", str(folder)])
+    return {"path": _rel(folder)}
+
+
+def open_with_system(rel: str) -> dict:
+    path = _resolve(rel)
+    if not path.is_file():
+        raise FileNotFoundError("文件不存在")
+    if os.name == "nt":
+        os.startfile(str(path))  # noqa: S606
+    else:
+        subprocess.Popen(["xdg-open", str(path)])
+    return {"path": _rel(path)}
+
+
+def save_upload(rel_dir: str, filename: str, data_b64: str) -> dict:
+    import base64
+    import binascii
+
+    if not rel_dir:
+        raise ValueError("请先选一个技术栈")
+    folder = _resolve(rel_dir)
+    if not folder.is_dir():
+        raise ValueError("技术栈目录不存在")
+    safe = _safe(Path(filename).stem, 60) + Path(filename).suffix.lower()
+    suffix = Path(safe).suffix.lower()
+    if suffix not in UPLOAD_EXTS:
+        raise ValueError(f"不支持的文件类型：{suffix or '无扩展名'}")
+    try:
+        raw = base64.b64decode(data_b64 or "", validate=False)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError("文件内容解析失败") from exc
+    if not raw:
+        raise ValueError("文件是空的")
+    if len(raw) > MAX_UPLOAD:
+        raise ValueError("文件超过 20MB")
+
+    target = folder / safe
+    if target.exists():
+        stem, ext = target.stem, target.suffix
+        for index in range(2, 100):
+            candidate = folder / f"{stem}-{index}{ext}"
+            if not candidate.exists():
+                target = candidate
+                break
+    target.write_bytes(raw)
+    return {"path": _rel(target), "name": target.name, "size": len(raw)}
+
+
+def remove_attachment(rel: str) -> dict:
+    path = _resolve(rel)
+    if not path.is_file():
+        raise FileNotFoundError("文件不存在")
+    if path.name in (DOC_NAME, NOTE_NAME):
+        raise ValueError("「资料」和「笔记」是固定文件，不能删除")
+    rel_dir = _rel(path.parent)
+    path.unlink()
+    return {"path": rel, "dir": rel_dir}
+
+
+def archive_tech_dir(tech_id: int) -> None:
+    """删除技术栈时把它的资料挪到 _未分类/已删除技术栈，不直接销毁。"""
+    row = next((r for r in _tech_rows() if r["id"] == tech_id), None)
+    if not row:
+        return
+    src = _root() / tech_dir_of(row)
+    if not src.is_dir():
+        return
+    target = _root() / UNCATEGORIZED / "已删除技术栈" / _safe(row["name"], 40)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists():
+            target = target.with_name(f"{target.name}-{datetime.now():%H%M%S}")
+        src.rename(target)
+    except OSError:
+        pass
+
+
+def stats() -> dict:
+    rows = _tech_rows()
+    root = _root()
+    with_doc = sum(1 for r in rows if (root / tech_dir_of(r) / DOC_NAME).exists())
+    return {"techs": len(rows), "with_doc": with_doc, "root": str(root)}
