@@ -99,39 +99,63 @@ def rename_tech_dir(domain_name: str, old_name: str, new_name: str) -> bool:
     return True
 
 
-def _ensure_tech_dir(row: dict) -> dict:
+def _tech_dir_info(row: dict) -> dict:
+    """只返回路径与存在性，绝不自动建目录或写文件。"""
     rel_dir = tech_dir_of(row)
     folder = _root() / rel_dir
-    folder.mkdir(parents=True, exist_ok=True)
-    doc = folder / DOC_NAME
-    note = folder / NOTE_NAME
-    if not doc.exists():
-        doc.write_text(_doc_template(row["name"], row.get("domain_name") or ""), encoding="utf-8")
-    if not note.exists():
-        note.write_text(_note_template(row["name"]), encoding="utf-8")
-    return {"dir": rel_dir, "doc": f"{rel_dir}/{DOC_NAME}", "note": f"{rel_dir}/{NOTE_NAME}"}
+    doc = f"{rel_dir}/{DOC_NAME}"
+    note = f"{rel_dir}/{NOTE_NAME}"
+    return {
+        "dir": rel_dir,
+        "doc": doc,
+        "note": note,
+        "doc_exists": (folder / DOC_NAME).is_file(),
+        "note_exists": (folder / NOTE_NAME).is_file(),
+        "exists": folder.is_dir(),
+    }
 
 
 def ensure_all() -> dict:
-    created = 0
-    rows = _tech_rows()
-    for row in rows:
-        if not (_root() / tech_dir_of(row)).exists():
-            created += 1
-        _ensure_tech_dir(row)
+    """启动时只归档旧目录，不再给每个技术栈补建资料 / 笔记。
+
+    资料文件由用户自己决定什么时候建、建什么名字，空技术栈就是空的。
+    """
     _archive_legacy()
-    return {"created": created, "techs": len(rows)}
+    return {"created": 0, "techs": len(_tech_rows())}
 
 
 def ensure_for_tech(tech_id: int) -> dict:
     for row in _tech_rows():
         if row["id"] == tech_id:
-            return _ensure_tech_dir(row)
+            return _tech_dir_info(row)
     return {}
 
 
 def tech_files(tech_id: int) -> dict:
     return ensure_for_tech(tech_id)
+
+
+def create_tech_file(tech_id: int, name: str) -> dict:
+    """按需新建 .md 文件：资料 / 笔记用模板，其他文件只给一个标题。"""
+    row = next((r for r in _tech_rows() if r["id"] == tech_id), None)
+    if not row:
+        raise LookupError("技术栈不存在")
+    name = _safe(name, 48)
+    if not name.lower().endswith(".md"):
+        raise ValueError("只能新建 .md 文件，其他类型请用上传")
+    folder = _root() / tech_dir_of(row)
+    target = folder / name
+    if target.exists():
+        raise FileExistsError(f"「{name}」已经存在")
+    folder.mkdir(parents=True, exist_ok=True)
+    if name == DOC_NAME:
+        text = _doc_template(row["name"], row.get("domain_name") or "")
+    elif name == NOTE_NAME:
+        text = _note_template(row["name"])
+    else:
+        text = f"# {target.stem}\n\n"
+    target.write_text(text, encoding="utf-8")
+    return {"path": _rel(target), "name": name, "dir": _rel(folder)}
 
 
 def _archive_legacy() -> None:
@@ -454,11 +478,12 @@ def save_upload(rel_dir: str, filename: str, data_b64: str) -> dict:
 
 
 def remove_attachment(rel: str) -> dict:
+    """删除资料库里的任意文件；资料 / 笔记也允许删，想建再建。"""
     path = _resolve(rel)
     if not path.is_file():
         raise FileNotFoundError("文件不存在")
-    if path.name in (DOC_NAME, NOTE_NAME):
-        raise ValueError("「资料」和「笔记」是固定文件，不能删除")
+    if path.parent == _root():
+        raise ValueError("不能删除资料库根目录的文件")
     rel_dir = _rel(path.parent)
     path.unlink()
     return {"path": rel, "dir": rel_dir}

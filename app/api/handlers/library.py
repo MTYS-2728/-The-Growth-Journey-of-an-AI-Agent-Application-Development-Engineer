@@ -56,3 +56,15 @@ def tech_docs(ctx: Ctx) -> dict:
     if not info:
         raise ApiError("技术栈不存在", "NOT_FOUND", 404)
     return info
+
+
+def create_file(ctx: Ctx) -> dict:
+    tech_id = int(ctx.params[0])
+    try:
+        return library.create_tech_file(tech_id, ctx.b("name") or "")
+    except LookupError as exc:
+        raise ApiError(str(exc), "NOT_FOUND", 404) from exc
+    except FileExistsError as exc:
+        raise ApiError(str(exc), "EXISTS", 409) from exc
+    except ValueError as exc:
+        raise ApiError(str(exc), "BAD_NAME", 400) from exc

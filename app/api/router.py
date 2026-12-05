@@ -58,6 +58,7 @@ ROUTES: list[Route] = [
     ("GET", re.compile(r"^/api/library/stats$"), library.stats),
     ("POST", re.compile(r"^/api/library/reveal$"), library.reveal),
     ("GET", re.compile(r"^/api/library/tech/(\d+)$"), library.tech_docs),
+    ("POST", re.compile(r"^/api/library/tech/(\d+)/new$"), library.create_file),
     ("GET", re.compile(r"^/api/library/xmind$"), library.xmind),
 
     ("GET", re.compile(r"^/api/projects$"), project.list_items),

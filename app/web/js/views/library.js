@@ -1,11 +1,11 @@
 /* 资料库：领域 / 技术栈 / 知识点 / 资料·笔记（所见即所得编辑） */
 import { api } from '../api.js';
 import { esc, toast } from '../utils.js';
-import { confirmDialog, confirmDanger, localizeToolbar } from '../ui.js';
+import { confirmDialog, confirmDanger, formDialog, localizeToolbar } from '../ui.js';
 import { cleanHeading } from '../md.js';
 
 export const title = '资料库';
-export const subtitle = '每个知识点都有「资料」和「笔记」，还能挂课件、截图、参考文献';
+export const subtitle = '每个技术栈自己建资料、笔记和附件，用多少建多少';
 
 let tree = [];
 let current = { path: '', dir: '', techId: null, content: '', dirty: false, isMd: true };
@@ -177,6 +177,19 @@ function renderMain(root) {
   const busy = main.querySelector('#lib-busy');  // 切换提示层要跨 DOM 重建保留下来
   destroyEditor();                 // 同样要在替换 DOM 之前销毁
   const hasFile = Boolean(current.path);
+  const emptyDoc = current.emptyTechId ? `
+    <div class="lib-empty-doc">
+      <div class="ico">◧</div>
+      <h3>这个技术栈还没有资料</h3>
+      <p>想写什么就建什么，系统不会再自动生成空文件。</p>
+      <div class="row">
+        <button class="btn primary" data-new-file="资料.md">新建资料</button>
+        <button class="btn" data-new-file="笔记.md">新建笔记</button>
+        <button class="btn" data-custom-file>新建 md 文件</button>
+        <button class="btn" data-upload-here>上传附件</button>
+      </div>
+    </div>` : `<div class="empty" style="flex:1"><div class="ico">◧</div>
+             左边展开领域，点一个技术栈就能建资料或笔记</div>`;
 
   main.innerHTML = `
     <div class="lib-body">
@@ -184,8 +197,7 @@ function renderMain(root) {
         ? (current.isMd
           ? '<div class="lib-editor-host" id="lib-editor-host"></div>'
           : '<div class="lib-attach" id="lib-attach"></div>')
-        : `<div class="empty" style="flex:1"><div class="ico">◧</div>
-             左边展开领域，点知识点就能看到它的「资料」和「笔记」</div>`}
+        : emptyDoc}
     </div>`;
   if (busy) main.appendChild(busy);
   renderFoot(root);
@@ -599,6 +611,44 @@ function bindTree(root) {
       return;
     }
 
+    const newFileBtn = e.target.closest('[data-new-file]');
+    if (newFileBtn) {
+      e.preventDefault();
+      const techId = current.emptyTechId;
+      if (!techId) return;
+      const res = await api.post(`/api/library/tech/${techId}/new`, { name: newFileBtn.dataset.newFile });
+      if (!res.ok) return toast(res.error.message, 'err');
+      await loadTree(root);
+      expanded.add(current.dir);
+      toast('已新建，可以直接写了', 'ok');
+      return openFile(root, res.data.path);
+    }
+
+    const customBtn = e.target.closest('[data-custom-file]');
+    if (customBtn) {
+      e.preventDefault();
+      const techId = current.emptyTechId;
+      if (!techId) return;
+      const form = await formDialog({
+        title: '新建 md 文件',
+        fields: [{ key: 'name', label: '文件名', placeholder: '例如：面试真题.md' }],
+      });
+      if (!form || !form.name) return;
+      const raw = form.name.trim();
+      const name = raw.toLowerCase().endsWith('.md') ? raw : `${raw}.md`;
+      const res = await api.post(`/api/library/tech/${techId}/new`, { name });
+      if (!res.ok) return toast(res.error.message, 'err');
+      await loadTree(root);
+      expanded.add(current.dir);
+      return openFile(root, res.data.path);
+    }
+
+    const uploadHere = e.target.closest('[data-upload-here]');
+    if (uploadHere) {
+      e.preventDefault();
+      return pickFiles(root, current.dir);
+    }
+
     const attachDel = e.target.closest('[data-attach-del]');
     if (attachDel) {
       e.preventDefault();
@@ -632,9 +682,17 @@ function bindTree(root) {
       pointEl.classList.add('pending');   // 点下去立刻有反应，不等大文档排完版
       try {
         if (techId) {
-          const info = await api.get(`/api/library/tech/${techId}`);   // 顺带补齐缺失的资料文件
+          const info = await api.get(`/api/library/tech/${techId}`);
           if (info.ok) {
             renderTree(root);            // 树数据已在内存里，不必再请求一次全树
+            if (!info.data.doc_exists) {
+              destroyEditor();
+              current = { path: '', dir, techId, content: '', dirty: false,
+                          isMd: true, emptyTechId: techId };
+              highlightCurrent(root);
+              renderMain(root);
+              return;
+            }
             await openFile(root, info.data.doc);
             return;
           }
@@ -691,16 +749,13 @@ async function openFile(root, path, retried = false) {
   if (token !== openToken) return;      // 期间又点了别的文件，这次结果作废
   if (!res.ok) {
     hideBusy(root);
-    // 新加的技术栈可能还没生成资料文件，补建一次再重试
-    if (!retried && meta.techId) {
-      const fixed = await api.get(`/api/library/tech/${meta.techId}`);
-      if (fixed.ok) {
-        await loadTree(root);
-        expanded.add(dir);
-        return openFile(root, path, true);
-      }
-    }
-    return toast(res.error.message, 'err');
+    destroyEditor();
+    // 文件不存在就显示空态，让用户自己决定建什么；不再偷偷补建
+    current = { path: '', dir, techId: meta.techId || null, content: '', dirty: false,
+                isMd: true, emptyTechId: meta.techId || null };
+    highlightCurrent(root);
+    renderMain(root);
+    return;
   }
 
   // ② 分阶段让出绘制帧：每一段慢活儿之前，提示文案都要真的画到屏幕上
