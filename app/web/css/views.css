@@ -786,7 +786,18 @@
   flex-shrink: 0;
   transition: opacity .12s ease;
 }
-.lib-node:hover .node-acts { opacity: 1; }
+.lib-node:hover .node-acts,
+.lib-node.on .node-acts { opacity: 1; }
+.lib-node .node-acts button {
+  width: 18px; height: 18px;
+  border-radius: 5px;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--text-4);
+  display: flex; align-items: center; justify-content: center;
+}
+.lib-node .node-acts button:hover { background: var(--surface-3, #EEF1F6); color: var(--text); }
+.lib-node .node-acts button[data-del-file]:hover { background: #FCEBEF; color: #B23A55; }
 .lib-node .node-acts button {
   width: 20px; height: 20px;
   border-radius: 5px;
@@ -813,6 +824,8 @@
 .lib-empty-doc .ico { font-size: 40px; color: var(--text-4); }
 .lib-empty-doc h3 { font-size: 18px; font-weight: 650; }
 .lib-empty-doc p { color: var(--text-3); font-size: 14px; margin: 0 0 8px; }
+.lib-empty-doc .row { display: flex; gap: 10px; position: relative; z-index: 1; }
+.lib-empty-doc .row .btn { pointer-events: auto; cursor: pointer; }
 
 /* 编辑器占满，顶部只留 Toast UI 自带工具栏 */
 .lib-main .lib-editor-host { flex: 1; min-height: 0; display: flex; flex-direction: column; }

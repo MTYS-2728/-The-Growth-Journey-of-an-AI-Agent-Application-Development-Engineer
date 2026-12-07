@@ -58,6 +58,17 @@ def tech_docs(ctx: Ctx) -> dict:
     return info
 
 
+def rename(ctx: Ctx) -> dict:
+    try:
+        return library.rename_file(ctx.b("path") or "", ctx.b("name") or "")
+    except FileNotFoundError as exc:
+        raise ApiError("文件不存在", "NOT_FOUND", 404) from exc
+    except FileExistsError as exc:
+        raise ApiError(str(exc), "EXISTS", 409) from exc
+    except ValueError as exc:
+        raise ApiError(str(exc), "BAD_NAME", 400) from exc
+
+
 def purge_templates(ctx: Ctx) -> dict:
     """清掉旧版遗留的空资料 / 笔记模板（只删模板原样，有内容的一律保留）。"""
     return {"removed": library.purge_empty_templates()}

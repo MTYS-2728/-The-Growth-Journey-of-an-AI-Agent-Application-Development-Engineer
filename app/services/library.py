@@ -509,6 +509,29 @@ def remove_attachment(rel: str) -> dict:
     return {"path": rel, "dir": rel_dir}
 
 
+def rename_file(rel: str, new_name: str) -> dict:
+    """原地重命名（只改文件名，不换目录）。扩展名没写就沿用原来的。"""
+    path = _resolve(rel)
+    if not path.is_file():
+        raise FileNotFoundError("文件不存在")
+    if path.parent == _root():
+        raise ValueError("不能重命名资料库根目录的文件")
+    cleaned = _safe(new_name, 48)
+    if not cleaned:
+        raise ValueError("文件名不能为空")
+    if "." not in cleaned:
+        cleaned = f"{cleaned}{path.suffix}"
+    if not cleaned.lower().endswith(".md") and path.suffix.lower() == ".md":
+        raise ValueError("md 文件请保留 .md 后缀")
+    target = path.parent / cleaned
+    if target == path:
+        return {"path": rel, "name": cleaned, "dir": _rel(path.parent)}
+    if target.exists():
+        raise FileExistsError(f"「{cleaned}」已经存在")
+    path.rename(target)
+    return {"path": _rel(target), "name": cleaned, "dir": _rel(target.parent)}
+
+
 def archive_tech_dir(tech_id: int) -> None:
     """删除技术栈时把它的资料挪到 _未分类/已删除技术栈，不直接销毁。"""
     row = next((r for r in _tech_rows() if r["id"] == tech_id), None)

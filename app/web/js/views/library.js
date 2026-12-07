@@ -101,8 +101,11 @@ function nodeHtml(node) {
                  data-file="${esc(node.path)}" title="${esc(node.path)}">
       <span class="ico">${extIcon(node.name)}</span>
       <span class="truncate">${esc(node.name.replace(/\.md$/, ''))}</span>
-      ${isMd ? '' : `<span class="badge-ext">${esc(ext)}</span>
-        <button class="node-del" data-attach-del="${esc(node.path)}" title="删除这个资料">×</button>`}
+      ${isMd ? '' : `<span class="badge-ext">${esc(ext)}</span>`}
+      <span class="node-acts">
+        <button data-rename="${esc(node.path)}" title="重命名">✎</button>
+        <button data-del-file="${esc(node.path)}" title="删除">×</button>
+      </span>
     </div>`;
   }
 
@@ -116,7 +119,8 @@ function nodeHtml(node) {
         <span class="ico tri-ico" data-open="${open ? '1' : '0'}"></span>
         <span class="truncate">${esc(node.name)}</span>
         <span class="node-acts">
-          <button data-up="${esc(node.path)}" title="上传资料到该技术栈">＋</button>
+          <button data-new-md="${esc(node.path)}" data-tech="${node.tech_id}" title="新建 md 文件">＋</button>
+          <button data-up="${esc(node.path)}" title="上传文件到该技术栈">⇪</button>
           <button data-reveal-dir="${esc(node.path)}" title="打开文件夹">⌸</button>
         </span>
       </div>
@@ -198,6 +202,7 @@ function renderMain(root) {
         : emptyDoc}
     </div>`;
   if (busy) main.appendChild(busy);
+  bindMainActions(root, main);
   renderFoot(root);
 
   if (hasFile && current.isMd) {
@@ -227,6 +232,71 @@ function renderMain(root) {
   if (hasFile && !current.isMd) {
     renderAttachment(main, current.path);
   }
+}
+
+/* 空态里的「新建 md / 上传」按钮在 #lib-main 内，树的委托收不到，这里单独绑 */
+function bindMainActions(root, main) {
+  main.onclick = async (e) => {
+    if (e.target.closest('[data-custom-file]')) {
+      e.preventDefault();
+      return newMdFile(root);
+    }
+    if (e.target.closest('[data-upload-here]')) {
+      e.preventDefault();
+      return pickFiles(root, current.dir);
+    }
+  };
+}
+
+async function newMdFile(root, techId = null, dir = '') {
+  const target = techId || current.techId || current.emptyTechId;
+  if (!target) return toast('请先选一个技术栈', 'err');
+  const form = await formDialog({
+    title: '新建 md 文件',
+    fields: [{ key: 'name', label: '文件名', placeholder: '例如：面试真题.md' }],
+  });
+  if (!form || !form.name || !form.name.trim()) return;
+  const raw = form.name.trim();
+  const name = raw.toLowerCase().endsWith('.md') ? raw : `${raw}.md`;
+  const res = await api.post(`/api/library/tech/${target}/new`, { name });
+  if (!res.ok) return toast(res.error.message, 'err');
+  const folder = res.data.dir;
+  expanded.add(folder);
+  await loadTree(root);
+  await openFile(root, res.data.path);
+}
+
+async function renameNode(root, path) {
+  const currentName = path.split('/').pop().replace(/\.md$/i, '');
+  const form = await formDialog({
+    title: '重命名',
+    fields: [{ key: 'name', label: '新文件名', value: currentName }],
+  });
+  if (!form || !form.name || !form.name.trim()) return;
+  const res = await api.post('/api/library/rename', { path, name: form.name.trim() });
+  if (!res.ok) return toast(res.error.message, 'err');
+  toast('已重命名', 'ok');
+  const wasOpen = current.path === path;
+  await loadTree(root);
+  if (wasOpen) await openFile(root, res.data.path);
+}
+
+async function deleteNode(root, path) {
+  const ok = await confirmDanger({
+    title: '删除这个文件？',
+    message: `「${path.split('/').pop()}」会被永久删除。`,
+    confirmText: '删除文件',
+  });
+  if (!ok) return;
+  const res = await api.post('/api/library/remove', { path });
+  if (!res.ok) return toast(res.error.message, 'err');
+  toast('已删除', 'ok');
+  if (current.path === path) {
+    destroyEditor();
+    current = { path: '', dir: path.replace(/\/[^/]+$/, ''), techId: current.techId,
+                content: '', dirty: false, isMd: true, emptyTechId: current.emptyTechId };
+  }
+  await refreshAttachments(root);
 }
 
 /* ---------------- 附件预览：图片 / PDF / 文本 / XMind / 其它 ---------------- */
@@ -624,42 +694,29 @@ function bindTree(root) {
       return;
     }
 
-    const newFileBtn = e.target.closest('[data-new-file]');
-    if (newFileBtn) {
+    const newMd = e.target.closest('[data-new-md]');
+    if (newMd) {
       e.preventDefault();
-      const techId = current.emptyTechId;
-      if (!techId) return;
-      const res = await api.post(`/api/library/tech/${techId}/new`, { name: newFileBtn.dataset.newFile });
-      if (!res.ok) return toast(res.error.message, 'err');
-      await loadTree(root);
-      expanded.add(current.dir);
-      toast('已新建，可以直接写了', 'ok');
-      return openFile(root, res.data.path);
+      e.stopPropagation();
+      if (!await guarded()) return;
+      const dir = newMd.dataset.newMd;
+      expanded.add(dir);
+      return newMdFile(root, Number(newMd.dataset.tech), dir);
     }
 
-    const customBtn = e.target.closest('[data-custom-file]');
-    if (customBtn) {
+    const renameBtn = e.target.closest('[data-rename]');
+    if (renameBtn) {
       e.preventDefault();
-      const techId = current.emptyTechId;
-      if (!techId) return;
-      const form = await formDialog({
-        title: '新建 md 文件',
-        fields: [{ key: 'name', label: '文件名', placeholder: '例如：面试真题.md' }],
-      });
-      if (!form || !form.name) return;
-      const raw = form.name.trim();
-      const name = raw.toLowerCase().endsWith('.md') ? raw : `${raw}.md`;
-      const res = await api.post(`/api/library/tech/${techId}/new`, { name });
-      if (!res.ok) return toast(res.error.message, 'err');
-      await loadTree(root);
-      expanded.add(current.dir);
-      return openFile(root, res.data.path);
+      e.stopPropagation();
+      if (!await guarded()) return;
+      return renameNode(root, renameBtn.dataset.rename);
     }
 
-    const uploadHere = e.target.closest('[data-upload-here]');
-    if (uploadHere) {
+    const delFile = e.target.closest('[data-del-file]');
+    if (delFile) {
       e.preventDefault();
-      return pickFiles(root, current.dir);
+      e.stopPropagation();
+      return deleteNode(root, delFile.dataset.delFile);
     }
 
     const attachDel = e.target.closest('[data-attach-del]');

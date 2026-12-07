@@ -221,6 +221,46 @@ def test_purge_route_registered():
     assert ("POST", r"^/api/library/purge-templates$") in patterns
 
 
+def test_rename_file(isolated):
+    tech_id = _new_tech()
+    _, made = router.dispatch("POST", f"/api/library/tech/{tech_id}/new", {},
+                              {"name": "旧名.md"})
+    old = made["data"]["path"]
+    status, resp = router.dispatch("POST", "/api/library/rename", {},
+                                   {"path": old, "name": "VUE3实战手册"})
+    assert status == 200, resp
+    assert resp["data"]["name"] == "VUE3实战手册.md", "没写后缀要沿用原 .md"
+    assert resp["data"]["path"].endswith("VUE3实战手册.md")
+    assert _lib_path(isolated, resp["data"]["path"]).is_file()
+    assert not _lib_path(isolated, old).exists()
+
+
+def test_rename_rejects_conflict_and_missing(isolated):
+    tech_id = _new_tech()
+    router.dispatch("POST", f"/api/library/tech/{tech_id}/new", {}, {"name": "a.md"})
+    _, b = router.dispatch("POST", f"/api/library/tech/{tech_id}/new", {}, {"name": "b.md"})
+    status, resp = router.dispatch("POST", "/api/library/rename", {},
+                                   {"path": b["data"]["path"], "name": "a.md"})
+    assert status == 409
+    status, _ = router.dispatch("POST", "/api/library/rename", {},
+                                {"path": "不存在/x.md", "name": "y.md"})
+    assert status == 404
+
+
+def test_rename_route_registered():
+    patterns = {(m, p.pattern) for m, p, _ in router.ROUTES}
+    assert ("POST", r"^/api/library/rename$") in patterns
+
+
+def test_main_buttons_bound_outside_tree():
+    """空态按钮在 #lib-main，事件不能只绑在 #lib-tree 上。"""
+    js = (ROOT / "app/web/js/views/library.js").read_text(encoding="utf-8")
+    assert "bindMainActions(root, main)" in js
+    assert "main.onclick" in js
+    assert "data-upload-here" in js and "data-custom-file" in js
+    assert "data-rename" in js and "data-del-file" in js and "data-new-md" in js
+
+
 def test_version_bumped():
     parts = config.APP_VERSION.split(".")
-    assert tuple(map(int, parts)) >= (3, 6, 3)
+    assert tuple(map(int, parts)) >= (3, 6, 4)
