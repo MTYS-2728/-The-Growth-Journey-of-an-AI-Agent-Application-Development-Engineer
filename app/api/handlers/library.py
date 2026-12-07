@@ -58,6 +58,11 @@ def tech_docs(ctx: Ctx) -> dict:
     return info
 
 
+def purge_templates(ctx: Ctx) -> dict:
+    """清掉旧版遗留的空资料 / 笔记模板（只删模板原样，有内容的一律保留）。"""
+    return {"removed": library.purge_empty_templates()}
+
+
 def create_file(ctx: Ctx) -> dict:
     tech_id = int(ctx.params[0])
     try:

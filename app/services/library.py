@@ -122,10 +122,46 @@ def _tech_dir_info(row: dict) -> dict:
     }
 
 
+def _is_untouched_template(text: str) -> bool:
+    """判断文件是否还是模板原样：只有标题 / 空章节 / 空列表项，没有任何正文。"""
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.startswith("# ") or s.startswith("## ") or s.startswith("> "):
+            continue
+        if s in ("-", "```"):
+            continue
+        return False
+    return True
+
+
+def purge_empty_templates() -> int:
+    """清理旧版遗留的空「资料.md / 笔记.md」，保留一切用户写过内容的文件。
+
+    只认这两个固定名字、只认模板原样：自定义文件（如「VUE3实战手册.md」）
+    和任何有正文的文件都不碰。
+    """
+    removed = 0
+    for path in list(_root().rglob("*")):
+        if path.name not in (DOC_NAME, NOTE_NAME) or not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        if _is_untouched_template(text):
+            try:
+                path.unlink()
+                removed += 1
+            except OSError:
+                continue
+    return removed
+
+
 def ensure_all() -> dict:
-    """启动时只归档旧目录；不再给任何技术栈补建文件。"""
+    """启动时归档旧目录 + 清掉旧版重建的空模板；绝不新建任何资料文件。"""
     _archive_legacy()
-    return {"created": 0, "techs": len(_tech_rows())}
+    removed = purge_empty_templates()
+    return {"created": 0, "removed": removed, "techs": len(_tech_rows())}
 
 
 def ensure_for_tech(tech_id: int) -> dict:

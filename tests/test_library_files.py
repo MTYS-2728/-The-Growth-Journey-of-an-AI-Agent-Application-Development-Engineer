@@ -180,6 +180,47 @@ def test_sync_copies_merged_prompts_only():
     assert '"docs/prompts"' in spec, "合辑要打进 exe 才能同步"
 
 
+def test_purge_removes_only_untouched_templates(isolated):
+    root = isolated / "library"
+    d = root / "领域A" / "栈A"
+    d.mkdir(parents=True)
+    template = "# 栈A · 资料\n\n> 领域A\n\n## 核心概念\n\n- \n"
+    (d / "资料.md").write_text(template, encoding="utf-8")
+    (d / "笔记.md").write_text("# 栈A · 笔记\n\n## 我的理解\n\n", encoding="utf-8")
+    (d / "VUE3实战手册.md").write_text("# 手册\n\n", encoding="utf-8")
+    real = d / "面试真题.md"
+    real.write_text("# 面试真题\n\n这题我答错了，要复习。\n", encoding="utf-8")
+    # 有内容的「资料.md」也要保留
+    filled = root / "领域A" / "栈B"
+    filled.mkdir(parents=True)
+    (filled / "资料.md").write_text("# 栈B · 资料\n\n## 核心概念\n\nLSTM 门控结构。\n",
+                                    encoding="utf-8")
+
+    removed = library.purge_empty_templates()
+    assert removed == 2, removed
+    assert not (d / "资料.md").exists()
+    assert not (d / "笔记.md").exists()
+    assert (d / "VUE3实战手册.md").exists()
+    assert real.exists()
+    assert (filled / "资料.md").exists()
+
+
+def test_startup_purges_templates(isolated):
+    root = isolated / "library"
+    d = root / "领域A" / "栈A"
+    d.mkdir(parents=True)
+    (d / "笔记.md").write_text("# 栈A · 笔记\n\n## 待解决\n\n", encoding="utf-8")
+    connection.close()
+    # 再次 init 会跑 ensure_all，应自动清掉
+    connection.init_database()
+    assert not (d / "笔记.md").exists()
+
+
+def test_purge_route_registered():
+    patterns = {(m, p.pattern) for m, p, _ in router.ROUTES}
+    assert ("POST", r"^/api/library/purge-templates$") in patterns
+
+
 def test_version_bumped():
     parts = config.APP_VERSION.split(".")
-    assert tuple(map(int, parts)) >= (3, 6, 2)
+    assert tuple(map(int, parts)) >= (3, 6, 3)
