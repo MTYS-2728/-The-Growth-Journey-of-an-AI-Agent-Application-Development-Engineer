@@ -131,6 +131,16 @@ def _sync_docs() -> None:
         except OSError:
             continue
 
+    # 提示词只同步脱敏后的单一合辑；旧版遗留的 24 篇分散文件一律不恢复
+    merged = src / "prompts" / "提示词合辑.md"
+    if merged.is_file():
+        try:
+            folder = dst / "prompts"
+            folder.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(merged, folder / merged.name)
+        except OSError:
+            pass
+
 
 def init_database() -> dict:
     """迁移 + 首次灌种子。返回初始化摘要。"""

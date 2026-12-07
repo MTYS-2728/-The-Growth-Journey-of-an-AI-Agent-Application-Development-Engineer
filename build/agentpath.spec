@@ -5,12 +5,15 @@ from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all
 
-# 随包文档只放公开的技术文档：docs/prompts（对话归档）与 07（需求记录）
-# 含个人原话，既不进版本库，也不打进 exe。
+# 随包文档只放公开的技术文档；07（需求记录）含个人原话，不进版本库也不打进 exe。
+# docs/prompts/提示词合辑.md 已脱敏，打进 exe 供软件内「软件说明」显示；不进 Git。
 _DOCS = Path(SPECPATH).resolve().parent / "docs"
 _DOCS_SKIP = {"07-需求与变更记录.md"}
 doc_files = [(str(p), "docs") for p in sorted(_DOCS.glob("*.md"))
              if p.name not in _DOCS_SKIP]
+_MERGED = _DOCS / "prompts" / "提示词合辑.md"
+if _MERGED.is_file():
+    doc_files.append((str(_MERGED), "docs/prompts"))
 
 datas = [
     ("../app/web", "app/web"),

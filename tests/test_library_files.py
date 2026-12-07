@@ -171,6 +171,15 @@ def test_prompts_merged_and_private():
     assert "docs/prompts/" in gi
 
 
+def test_sync_copies_merged_prompts_only():
+    """启动同步要把合辑带进软件说明，且不能复活旧的分散文件。"""
+    conn = (ROOT / "app/db/connection.py").read_text(encoding="utf-8")
+    assert 'merged = src / "prompts" / "提示词合辑.md"' in conn
+    assert "shutil.copy2(merged" in conn
+    spec = (ROOT / "build/agentpath.spec").read_text(encoding="utf-8")
+    assert '"docs/prompts"' in spec, "合辑要打进 exe 才能同步"
+
+
 def test_version_bumped():
     parts = config.APP_VERSION.split(".")
-    assert tuple(map(int, parts)) >= (3, 6, 1)
+    assert tuple(map(int, parts)) >= (3, 6, 2)
