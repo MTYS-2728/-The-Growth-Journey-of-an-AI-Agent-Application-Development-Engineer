@@ -17,50 +17,79 @@ const STATUS_CLS = ['wait', 'doing', 'done'];
 
 let projects = [];
 let viewRoot = null;
+let selectedPid = null;
 
-function projectCard(p) {
+function statusOf(p) {
+  return STATUS_CLS[p.status] || 'wait';
+}
+
+/* 左栏：一行一个项目，只放能快速扫的信息 */
+function projectRow(p) {
+  return `
+  <button class="proj-row ${p.id === selectedPid ? 'on' : ''}" data-pid="${p.id}">
+    <span class="proj-dot ${statusOf(p)}"></span>
+    <span class="proj-row-main">
+      <span class="proj-row-name">${esc(p.name)}</span>
+      <span class="proj-row-sub">${esc(p.status_label)} · ${esc(p.updated_at)}</span>
+    </span>
+  </button>`;
+}
+
+/* 右栏：选中项目的全部信息，亮点全文直接摊开 */
+function projectDetail(p) {
   const techs = (p.techs || []).map((t) => `<span class="pt-tech">${esc(t.name)}</span>`).join('');
   const files = (p.files || []).filter((f) => !f.dir);
+  const missing = p.doc && p.doc.filled < p.doc.total;
   return `
-  <article class="proj-card" data-pid="${p.id}">
-    <div class="proj-head">
-      <span class="proj-status ${STATUS_CLS[p.status]}">${esc(p.status_label)}</span>
-      <h3>${esc(p.name)}</h3>
-      <span class="grow"></span>
-      <button class="icon-btn" data-act="up" title="上移">↑</button>
-      <button class="icon-btn" data-act="down" title="下移">↓</button>
-      <button class="btn sm" data-act="edit">编辑</button>
-      <button class="icon-del" data-act="del" title="删除项目">×</button>
-    </div>
-    ${p.intro ? `<p class="proj-intro">${esc(p.intro)}</p>` : '<p class="proj-intro muted">还没写介绍</p>'}
+  <div class="pd-head">
+    <span class="proj-status ${statusOf(p)}">${esc(p.status_label)}</span>
+    <h2>${esc(p.name)}</h2>
+    <span class="grow"></span>
+    <button class="icon-btn" data-act="up" title="上移">↑</button>
+    <button class="icon-btn" data-act="down" title="下移">↓</button>
+    <button class="btn sm" data-act="edit">编辑</button>
+    <button class="icon-del" data-act="del" title="删除项目">×</button>
+  </div>
+  <div class="pd-body">
+    ${p.intro ? `<p class="pd-intro">${esc(p.intro)}</p>` : '<p class="pd-intro muted">还没写一句话介绍</p>'}
     ${techs ? `<div class="proj-techs">${techs}</div>` : ''}
     <div class="proj-meta">
-      ${p.role ? `<span>角色：${esc(p.role)}</span>` : ''}
-      <span>${files.length} 个资料文件</span>
-      <span>更新 ${esc(p.updated_at)}</span>
-      ${p.doc ? `<span class="${p.doc.filled >= p.doc.total ? '' : 'warn-text'}">说明 ${p.doc.filled}/${p.doc.total} 栏</span>` : ''}
-      ${p.link ? `<a href="${esc(p.link)}" target="_blank" rel="noopener">链接</a>` : ''}
+      ${p.role ? `<span><b>角色</b>${esc(p.role)}</span>` : ''}
+      <span><b>资料</b>${files.length} 个文件</span>
+      ${p.doc ? `<span class="${missing ? 'warn-text' : ''}"><b>说明</b>${p.doc.filled}/${p.doc.total} 栏</span>` : ''}
+      <span><b>更新</b>${esc(p.updated_at)}</span>
+      ${p.link ? `<a href="${esc(p.link)}" target="_blank" rel="noopener">仓库 / 演示链接 ↗</a>` : ''}
     </div>
-    ${(p.doc && p.doc.filled < p.doc.total)
-      ? `<div class="proj-hint">项目说明还缺：${esc((p.doc.empty || []).join('、'))}，补齐后 AI 评估会准很多</div>`
-      : ''}
-    <div class="proj-acts">
-      <button class="btn sm" data-act="docs">◧ 资料</button>
-      <button class="btn sm primary" data-act="ai">AI 评估</button>
+    <div class="pd-section">
+      <h4>项目亮点与难点</h4>
+      <div class="pd-rich">${p.highlights ? esc(p.highlights) : '<span class="muted">还没写亮点。点「编辑」把架构、评分体系、踩过的坑写进去，面试时直接用。</span>'}</div>
     </div>
-  </article>`;
+    ${missing ? `<div class="proj-hint">项目说明还缺：${esc((p.doc.empty || []).join('、'))}，补齐后 AI 评估会准很多</div>` : ''}
+  </div>
+  <div class="pd-acts">
+    <button class="btn" data-act="docs">◧ 资料文件</button>
+    <button class="btn primary" data-act="ai">AI 评估</button>
+  </div>`;
 }
 
 function paint() {
   if (!viewRoot) return;
-  const body = viewRoot.querySelector('#proj-list');
-  if (!body) return;
+  const side = viewRoot.querySelector('#proj-side');
+  const detail = viewRoot.querySelector('#proj-detail');
+  if (!side || !detail) return;
+
   if (!projects.length) {
-    body.innerHTML = `<div class="empty" style="padding:48px 0">
+    side.innerHTML = '';
+    detail.innerHTML = `<div class="empty" style="padding:56px 0">
       <div class="ico">◫</div>还没有项目，点右上角「新建项目」把做过的东西记下来</div>`;
     return;
   }
-  body.innerHTML = projects.map(projectCard).join('');
+  if (!projects.some((p) => p.id === selectedPid)) selectedPid = projects[0].id;
+
+  side.innerHTML = projects.map(projectRow).join('');
+  const current = projects.find((p) => p.id === selectedPid);
+  detail.innerHTML = current ? projectDetail(current) : '';
+
   const done = projects.filter((p) => p.status === 2).length;
   const counter = viewRoot.querySelector('#proj-count');
   if (counter) counter.textContent = `${projects.length} 个项目 · ${done} 个已完成`;
@@ -97,6 +126,7 @@ async function createProject() {
   const res = await api.post('/api/projects', out);
   if (!res.ok) return toast(res.error.message, 'err');
   toast('项目已创建，资料文件夹也建好了', 'ok');
+  if (res.data?.id) selectedPid = res.data.id;
   await load();
 }
 
@@ -232,10 +262,18 @@ async function move(p, dir) {
 
 function bind(root) {
   root.querySelector('#btn-new-project').onclick = () => createProject();
-  root.querySelector('#proj-list').onclick = async (e) => {
-    const card = e.target.closest('.proj-card');
-    if (!card) return;
-    const p = projects.find((x) => x.id === Number(card.dataset.pid));
+
+  root.querySelector('#proj-side').onclick = (e) => {
+    const row = e.target.closest('.proj-row');
+    if (!row) return;
+    const pid = Number(row.dataset.pid);
+    if (pid === selectedPid) return;
+    selectedPid = pid;
+    paint();
+  };
+
+  root.querySelector('#proj-detail').onclick = async (e) => {
+    const p = projects.find((x) => x.id === selectedPid);
     if (!p) return;
     const btn = e.target.closest('[data-act]');
     if (!btn) return;
@@ -268,10 +306,13 @@ export async function render(root) {
     <div class="page">
       <div class="filter-bar">
         <span class="badge blue lg" id="proj-count">—</span>
-        <span class="tiny muted">支持上下移动排序；每个项目都有独立资料文件夹</span>
+        <span class="tiny muted">左边选项目，右边看全部信息；每个项目都有独立资料文件夹</span>
         <button class="btn primary" id="btn-new-project" style="margin-left:auto">＋ 新建项目</button>
       </div>
-      <div id="proj-list" class="proj-list"></div>
+      <div class="proj-split">
+        <aside class="proj-side" id="proj-side"></aside>
+        <section class="proj-detail" id="proj-detail"></section>
+      </div>
     </div>`;
   bind(root);
   await load();

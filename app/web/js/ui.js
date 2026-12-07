@@ -80,14 +80,34 @@ export function formDialog({ title, fields, submitText = '确定' }) {
     }
     if (field.type === 'multi') {
       const picked = (field.value || []).map(String);
-      const opts = (field.options || []).map((opt) => `
-        <label class="chk">
-          <input type="checkbox" value="${esc(opt.value)}" ${picked.includes(String(opt.value)) ? 'checked' : ''} />
-          <span>${esc(opt.label)}</span>
-        </label>`).join('');
-      return `<div class="field" style="margin-bottom:16px">
-        <label>${esc(field.label)}</label>
-        <div class="chk-list" data-key="${field.key}" data-multi="1">${opts || '<span class="tiny muted">暂无可选项</span>'}</div>
+      // 按「领域」分组，组内只显示技术栈名，长的换行撑高整行的问题就没了
+      const groups = new Map();
+      (field.options || []).forEach((opt) => {
+        const parts = String(opt.label).split(' / ');
+        const domain = parts.length > 1 ? parts[0] : '其他';
+        const name = parts.length > 1 ? parts.slice(1).join(' / ') : parts[0];
+        if (!groups.has(domain)) groups.set(domain, []);
+        groups.get(domain).push({ ...opt, name });
+      });
+      const body = Array.from(groups.entries()).map(([domain, opts]) => `
+        <div class="chk-group">
+          <div class="chk-group-title">${esc(domain)}<span class="tiny muted">${opts.length}</span></div>
+          <div class="chk-group-body">
+            ${opts.map((opt) => `
+              <label class="chk" title="${esc(domain)} / ${esc(opt.name)}">
+                <input type="checkbox" value="${esc(opt.value)}"
+                       data-label="${esc(opt.name)}" ${picked.includes(String(opt.value)) ? 'checked' : ''} />
+                <span>${esc(opt.name)}</span>
+              </label>`).join('')}
+          </div>
+        </div>`).join('');
+      return `<div class="field multi-field" style="margin-bottom:16px">
+        <label>${esc(field.label)} <span class="tiny muted" data-count>已选 0 个</span></label>
+        <div class="chk-picked" data-picked></div>
+        <input class="input chk-search" data-search placeholder="搜索技术栈…" />
+        <div class="chk-list" data-key="${field.key}" data-multi="1">
+          ${body || '<span class="tiny muted">暂无可选项</span>'}
+        </div>
       </div>`;
     }
     if (field.type === 'textarea') {
@@ -113,6 +133,42 @@ export function formDialog({ title, fields, submitText = '确定' }) {
           <button class="btn primary" data-act="ok">${esc(submitText)}</button>
         </div>
       </div>`, (root) => {
+      root.querySelectorAll('.chk-list[data-multi]').forEach((list) => {
+        const box = list.closest('.multi-field');
+        const pickedBox = box.querySelector('[data-picked]');
+        const countEl = box.querySelector('[data-count]');
+        const search = box.querySelector('[data-search]');
+        const sync = () => {
+          const on = Array.from(list.querySelectorAll('input:checked'));
+          pickedBox.innerHTML = on.length
+            ? on.map((i) => `<button type="button" class="chip" data-unpick="${esc(i.value)}">${
+                esc(i.dataset.label || i.value)}<span aria-hidden="true">×</span></button>`).join('')
+            : '<span class="tiny muted">还没选</span>';
+          if (countEl) countEl.textContent = `已选 ${on.length} 个`;
+        };
+        pickedBox.onclick = (e) => {
+          const chip = e.target.closest('[data-unpick]');
+          if (!chip) return;
+          const cb = list.querySelector(`input[value="${CSS.escape(chip.dataset.unpick)}"]`);
+          if (cb) { cb.checked = false; sync(); }
+        };
+        list.addEventListener('change', sync);
+        if (search) {
+          search.oninput = () => {
+            const q = search.value.trim().toLowerCase();
+            list.querySelectorAll('.chk-group').forEach((group) => {
+              let shown = 0;
+              group.querySelectorAll('.chk').forEach((row) => {
+                const hit = !q || row.textContent.toLowerCase().includes(q);
+                row.hidden = !hit;
+                if (hit) shown += 1;
+              });
+              group.hidden = shown === 0;
+            });
+          };
+        }
+        sync();
+      });
       const first = root.querySelector('[data-key]');
       if (first) { first.focus(); first.select?.(); }
     });

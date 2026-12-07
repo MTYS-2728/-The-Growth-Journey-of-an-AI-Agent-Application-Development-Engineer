@@ -1120,8 +1120,44 @@
 .lib-attach-acts { display: flex; gap: 10px; margin-top: 8px; }
 
 /* ==================== 个人项目 ==================== */
-.proj-list { display: flex; flex-direction: column; gap: 14px; }
-.proj-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; }
+/* 左列表 + 右详情：一屏能扫完全部项目，选中项信息全展开 */
+.proj-split { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 16px; align-items: start; }
+.proj-side {
+  display: flex; flex-direction: column; gap: 4px;
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 8px; max-height: calc(100vh - 190px); overflow: auto;
+}
+.proj-row {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 9px 10px; border-radius: 9px; border: 0; background: transparent;
+  text-align: left; cursor: pointer; color: var(--text);
+}
+.proj-row:hover { background: var(--surface-2); }
+.proj-row.on { background: var(--accent-soft, #EDF1FF); }
+.proj-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.proj-dot.wait { background: var(--text-4); }
+.proj-dot.doing { background: #E0A33E; }
+.proj-dot.done { background: #21A06A; }
+.proj-row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.proj-row-name { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj-row-sub { font-size: 11.5px; color: var(--text-3); }
+.proj-detail {
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 18px 20px; display: flex; flex-direction: column;
+  max-height: calc(100vh - 190px);
+}
+.pd-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pd-head h2 { font-size: 17px; font-weight: 650; }
+.pd-body { flex: 1; min-height: 0; overflow: auto; margin-top: 4px; }
+.pd-intro { margin: 8px 0 0; font-size: 14.5px; color: var(--text-2); line-height: 1.75; }
+.pd-section { margin-top: 16px; }
+.pd-section h4 { font-size: 13px; font-weight: 650; color: var(--text-3); margin-bottom: 6px; }
+.pd-rich {
+  font-size: 13.5px; line-height: 1.85; color: var(--text-2);
+  white-space: pre-wrap; word-break: break-word;
+  background: var(--surface-2); border-radius: 9px; padding: 12px 14px;
+}
+.pd-acts { display: flex; gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
 .proj-head { display: flex; align-items: center; gap: 10px; }
 .proj-head h3 { font-size: 17px; font-weight: 650; }
 .proj-status { font-size: 12px; padding: 2px 9px; border-radius: 99px; flex-shrink: 0; }
@@ -1183,13 +1219,43 @@
 .rv-item-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .rv-item-idx { font-size: 12px; color: var(--text-3); }
 .rv-empty { padding: 6px 0; }
-.chk-list {
-  max-height: 190px; overflow: auto; border: 1px solid var(--line-strong);
-  border-radius: 8px; padding: 8px 10px; background: var(--surface);
-  display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px;
+/* 多选：已选标签 + 搜索 + 按领域分组，长名字不再把整行撑歪 */
+.multi-field .chk-picked {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+  min-height: 30px; margin: 6px 0 8px;
 }
-.chk { display: flex; align-items: center; gap: 7px; font-size: 13.5px; color: var(--text-2); }
-.chk input { accent-color: #4C6FFF; }
+.multi-field .chk-picked .chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 12.5px; padding: 3px 8px; border-radius: 99px;
+  background: var(--accent-soft, #EDF1FF); color: #3355C6;
+  border: 1px solid transparent; cursor: pointer;
+}
+.multi-field .chk-picked .chip:hover { border-color: #C7D4F8; }
+.multi-field .chk-picked .chip span { font-size: 13px; opacity: .7; }
+.multi-field .chk-search { height: 32px; font-size: 13px; margin-bottom: 8px; }
+.chk-list {
+  max-height: 240px; overflow: auto; border: 1px solid var(--line-strong);
+  border-radius: 8px; padding: 4px 10px 10px; background: var(--surface);
+}
+.chk-group { padding-top: 8px; }
+.chk-group + .chk-group { border-top: 1px dashed var(--line); margin-top: 4px; }
+.chk-group-title {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 11.5px; font-weight: 650; color: var(--text-3);
+  letter-spacing: .02em; padding: 2px 0 6px;
+}
+.chk-group-body { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; }
+.chk {
+  display: flex; align-items: center; gap: 7px; font-size: 13.5px;
+  color: var(--text-2); padding: 3px 2px; border-radius: 6px;
+  min-width: 0; cursor: pointer;
+}
+.chk:hover { background: var(--surface-2); }
+.chk span {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.chk input { accent-color: #4C6FFF; flex-shrink: 0; }
+.chk[hidden] { display: none; }
 
 /* ==================== 简历打印预览层 ==================== */
 .print-veil {
@@ -1274,3 +1340,11 @@
 .lib-busy-hint { margin-top: 10px; font-size: 12px; line-height: 1.7; color: var(--text-3); }
 /* 点下去立刻高亮，不等大文档排完版才换选中态 */
 .lib-node.pending { background: #EDF1FF; }
+
+/* 窄窗口：项目列表堆到详情上方，避免左栏挤压正文 */
+@media (max-width: 1080px) {
+  .proj-split { grid-template-columns: 1fr; }
+  .proj-side { flex-direction: row; overflow-x: auto; max-height: none; padding: 6px; }
+  .proj-row { flex: 0 0 auto; min-width: 150px; }
+  .proj-detail { max-height: none; }
+}
