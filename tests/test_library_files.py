@@ -161,14 +161,18 @@ def test_frontend_tab_focus_fix():
 
 
 def test_prompts_merged_and_private():
+    # 这两条在任何环境都必须成立
+    gi = (ROOT / ".gitignore").read_text(encoding="utf-8")
+    assert "docs/prompts/" in gi, "提示词目录必须排除在 Git 之外"
+
     root = ROOT / "docs/prompts"
-    assert (root / "提示词合辑.md").is_file()
+    merged = root / "提示词合辑.md"
+    if not merged.is_file():
+        pytest.skip("提示词不进 Git，CI / 全新克隆里没有这个文件属正常")
     assert len(list(root.glob("*.md"))) == 1, "提示词只留一个合辑文件"
-    text = (root / "提示词合辑.md").read_text(encoding="utf-8")
+    text = merged.read_text(encoding="utf-8")
     for secret in ("2535187322@qq.com", "胡宇阳", "mo_hyy", "120.26.183.6"):
         assert secret not in text, f"合辑里仍有 {secret}"
-    gi = (ROOT / ".gitignore").read_text(encoding="utf-8")
-    assert "docs/prompts/" in gi
 
 
 def test_sync_copies_merged_prompts_only():
