@@ -59,7 +59,7 @@ jobs:
             echo "# CI 打包失败日志"
             echo
             echo '```'
-            tail -150 build-ci.log 2>/dev/null || echo "(没有生成日志)"
+            tail -150 pytest.log 2>/dev/null || tail -150 build-ci.log 2>/dev/null || echo "(没有生成日志)"
             echo '```'
           } > ci-error.md
           git config user.name "github-actions[bot]"
