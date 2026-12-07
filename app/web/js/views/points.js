@@ -90,7 +90,7 @@ function techGroup(group) {
       <span class="cnt">${done}/${total}</span>
       <div class="bar"><i style="width:${(pct * 100).toFixed(1)}%;background:${esc(group.color)}"></i></div>
       <span class="pct">${fmtPct(pct)}</span>
-      <button class="btn sm" data-tech-doc="${group.id}" title="打开这个技术栈的资料">◧ 资料</button>
+      <button class="btn sm" data-tech-doc="${group.id}" title="打开这个技术栈的文件">◧ 文件</button>
       <button class="btn sm" data-tech-edit="${group.id}" title="重命名 / 编辑简介">编辑</button>
       <button class="btn sm" data-all="${group.id}" title="把该技术栈全部标记为已掌握">全部掌握</button>
     </div>
@@ -185,7 +185,7 @@ function bindList(container) {
       e.stopPropagation();
       const ok = await confirmDanger({
         title: '删除这个知识点？',
-        message: '只会删除你自己新增的知识点，内置清单不受影响；资料与笔记挂在技术栈上，不会受影响。',
+        message: '只会删除你自己新增的知识点，内置清单不受影响；技术栈里的文件不会受影响。',
         confirmText: '删除',
       });
       if (!ok) return;
@@ -246,6 +246,7 @@ async function editTechGroup(container, techId) {
   const res = await api.put(`/api/techs/${techId}`, out);
   if (!res.ok) return toast(res.error.message, 'err');
   toast(out.name && out.name !== tech.name ? '已重命名，资料目录也一起改了' : '已保存', 'ok');
+
   await reload(container);
 }
 

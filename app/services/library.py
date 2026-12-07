@@ -45,6 +45,15 @@ def _safe(name: str, limit: int = 48) -> str:
     return (cleaned or "未命名")[:limit]
 
 
+def _safe_file_name(name: str, limit: int = 48) -> str:
+    """清洗文件名但保住后缀：不能把长名字截断成没有 .md 的样子。"""
+    raw = str(name or "").strip()
+    stem, ext = os.path.splitext(raw)
+    if not ext:
+        return _safe(raw, limit)
+    return f"{_safe(stem, max(1, limit - len(ext)))[:limit - len(ext)]}{ext.lower()[:16]}"
+
+
 def _resolve(rel: str) -> Path:
     rel = (rel or "").replace("\\", "/").strip("/")
     root = _root()
@@ -180,7 +189,7 @@ def create_tech_file(tech_id: int, name: str) -> dict:
     row = next((r for r in _tech_rows() if r["id"] == tech_id), None)
     if not row:
         raise LookupError("技术栈不存在")
-    name = _safe(name, 48)
+    name = _safe_file_name(name, 48)
     if not name.lower().endswith(".md"):
         raise ValueError("只能新建 .md 文件，其他类型请用上传")
     folder = _root() / tech_dir_of(row)
@@ -226,23 +235,6 @@ def _rmdir_quiet(path: Path) -> None:
         path.rmdir()
     except OSError:
         pass
-
-
-def _doc_template(tech: str, domain: str) -> str:
-    return (f"# {tech} · 资料\n\n"
-            f"> {domain}\n\n"
-            "## 这个技术栈解决什么问题\n\n\n"
-            "## 核心概念\n\n- \n\n"
-            "## 常用命令 / 代码片段\n\n```\n\n```\n\n"
-            "## 踩过的坑\n\n- \n\n"
-            "## 参考链接\n\n- \n")
-
-
-def _note_template(tech: str) -> str:
-    return (f"# {tech} · 笔记\n\n"
-            "## 我的理解\n\n\n"
-            "## 和已知知识的联系\n\n\n"
-            "## 待解决\n\n")
 
 
 # ---------------------------------------------------------------- 树
@@ -438,7 +430,17 @@ def save(rel: str, content: str) -> dict:
     if path.suffix.lower() != ".md":
         raise ValueError("只支持 .md 文件")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
+    # 原子写：先写临时文件再替换，写到一半崩溃也不会把原文档截断
+    tmp = path.with_name(f".{path.name}.tmp")
+    try:
+        tmp.write_text(content, encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
     return {"path": _rel(path), "size": path.stat().st_size}
 
 
@@ -516,7 +518,7 @@ def rename_file(rel: str, new_name: str) -> dict:
         raise FileNotFoundError("文件不存在")
     if path.parent == _root():
         raise ValueError("不能重命名资料库根目录的文件")
-    cleaned = _safe(new_name, 48)
+    cleaned = _safe_file_name(new_name, 48)
     if not cleaned:
         raise ValueError("文件名不能为空")
     if "." not in cleaned:

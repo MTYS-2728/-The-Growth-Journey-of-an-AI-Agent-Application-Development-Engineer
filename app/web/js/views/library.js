@@ -21,7 +21,6 @@ let openToken = 0;
 let busyTimer = null;
 let outlineBootTimer = null;
 
-const MD_NAMES = [];  // 不再有固定的「资料 / 笔记」概念，文件名完全由用户决定
 
 /* 让浏览器真正完成一次绘制，再开始会阻塞主线程的同步工作 */
 function nextPaint() {
@@ -185,7 +184,6 @@ function renderMain(root) {
     <div class="lib-empty-doc">
       <div class="ico">◧</div>
       <h3>这个技术栈还没有资料</h3>
-      <p>想写什么就建什么，系统不会再自动生成空文件。</p>
       <div class="row">
         <button class="btn primary" data-custom-file>新建 md 文件</button>
         <button class="btn" data-upload-here>上传文件</button>
@@ -293,8 +291,16 @@ async function deleteNode(root, path) {
   toast('已删除', 'ok');
   if (current.path === path) {
     destroyEditor();
-    current = { path: '', dir: path.replace(/\/[^/]+$/, ''), techId: current.techId,
-                content: '', dirty: false, isMd: true, emptyTechId: current.emptyTechId };
+    const dir = path.replace(/\/[^/]+$/, '');
+    // 删完还停在这个技术栈：保留 emptyTechId，空态才会有「新建 / 上传」入口
+    const techId = current.emptyTechId || current.techId
+      || fileIndex.find((f) => f.path === path)?.techId || null;
+    current = { path: '', dir, techId, content: '', dirty: false,
+                isMd: true, emptyTechId: techId };
+    await loadTree(root);
+    highlightCurrent(root);
+    renderMain(root);
+    return;
   }
   await refreshAttachments(root);
 }
@@ -719,22 +725,6 @@ function bindTree(root) {
       return deleteNode(root, delFile.dataset.delFile);
     }
 
-    const attachDel = e.target.closest('[data-attach-del]');
-    if (attachDel) {
-      e.preventDefault();
-      const path = attachDel.dataset.attachDel;
-      const ok = await confirmDanger({
-        title: '删除这个资料？',
-        message: `「${path.split('/').pop()}」会被永久删除。`,
-        confirmText: '删除文件',
-      });
-      if (!ok) return;
-      const res = await api.post('/api/library/remove', { path });
-      if (!res.ok) return toast(res.error.message, 'err');
-      toast('已删除', 'ok');
-      await refreshAttachments(root);
-      return;
-    }
 
     const pointEl = e.target.closest('[data-point]');
     if (pointEl) {
@@ -802,7 +792,7 @@ function bindTree(root) {
   };
 }
 
-async function openFile(root, path, retried = false) {
+async function openFile(root, path) {
   if (!root.querySelector('#lib-main')) return;
   const token = ++openToken;
   const isMd = path.toLowerCase().endsWith('.md');
@@ -912,7 +902,9 @@ function pickFiles(root, dir = '') {
       if (dir) {
         expanded.add(dir);
         await loadTree(root);
-        if (current.dir === dir) await openFile(root, current.path);
+        // 空态上传后 current.path 是空的，别拿空路径去发请求
+        if (current.path && current.dir === dir) await openFile(root, current.path);
+        else { highlightCurrent(root); renderMain(root); }
       } else {
         await refreshAttachments(root);
       }

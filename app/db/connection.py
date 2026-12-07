@@ -18,12 +18,14 @@ def _configure(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA synchronous = NORMAL")
+    # ThreadingHTTPServer 下多个请求可能同时写：给足等待，别直接抛 database is locked
+    conn.execute("PRAGMA busy_timeout = 10000")
 
 
 def get_conn() -> sqlite3.Connection:
     conn = getattr(_thread, "conn", None)
     if conn is None:
-        conn = sqlite3.connect(str(config.db_path()))
+        conn = sqlite3.connect(str(config.db_path()), timeout=10)
         _configure(conn)
         _thread.conn = conn
     return conn

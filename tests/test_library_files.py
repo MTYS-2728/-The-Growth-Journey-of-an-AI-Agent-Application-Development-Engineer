@@ -150,7 +150,7 @@ def test_frontend_has_no_doc_note_dichotomy():
     assert "data-new-file=\"笔记.md\"" not in js
     assert "info.data.files" in js, "以实际文件列表为准"
     assert "补建一次再重试" not in js, "404 自动补建已移除"
-    assert "不会再自动生成空文件" in js
+    assert "这个技术栈还没有资料" in js
 
 
 def test_frontend_tab_focus_fix():
@@ -261,6 +261,36 @@ def test_main_buttons_bound_outside_tree():
     assert "data-rename" in js and "data-del-file" in js and "data-new-md" in js
 
 
+def test_long_name_keeps_md_suffix(isolated):
+    """名字超过 48 字时不能把 .md 截掉，否则会误报「只能新建 .md 文件」。"""
+    tech_id = _new_tech()
+    long_name = "很长的技术栈手册名称" * 8 + ".md"
+    status, resp = router.dispatch("POST", f"/api/library/tech/{tech_id}/new", {},
+                                   {"name": long_name})
+    assert status == 200, resp
+    assert resp["data"]["name"].endswith(".md")
+    assert len(resp["data"]["name"]) <= 48
+
+
+def test_delete_current_file_keeps_empty_state(isolated):
+    """删掉当前打开的文件后，空态要能继续新建/上传（前端保持 emptyTechId）。"""
+    js = (ROOT / "app/web/js/views/library.js").read_text(encoding="utf-8")
+    assert "const techId = current.emptyTechId || current.techId" in js
+    assert "emptyTechId: techId" in js
+
+
+def test_save_is_atomic(isolated):
+    tech_id = _new_tech()
+    _, made = router.dispatch("POST", f"/api/library/tech/{tech_id}/new", {},
+                              {"name": "原子写.md"})
+    path = _lib_path(isolated, made["data"]["path"])
+    router.dispatch("PUT", "/api/library/file", {},
+                    {"path": made["data"]["path"], "content": "# 新内容\n\n正文"})
+    assert path.read_text(encoding="utf-8") == "# 新内容\n\n正文"
+    leftover = list(path.parent.glob(".*.tmp"))
+    assert not leftover, f"临时文件没清干净: {leftover}"
+
+
 def test_version_bumped():
     parts = config.APP_VERSION.split(".")
-    assert tuple(map(int, parts)) >= (3, 6, 4)
+    assert tuple(map(int, parts)) >= (3, 6, 5)

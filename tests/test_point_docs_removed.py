@@ -30,15 +30,15 @@ def test_point_row_has_no_doc_entry():
 
 def test_tech_header_still_has_doc_entry():
     js = _read("app/web/js/views/points.js")
-    assert 'data-tech-doc="${group.id}"' in js, "资料入口必须保留在技术栈头部"
-    assert "◧ 资料" in js
+    assert 'data-tech-doc="${group.id}"' in js, "技术栈文件入口必须保留在头部"
+    assert "◧ 文件" in js
     assert "go('library', { techId: Number(techDocBtn.dataset.techDoc) });" in js
 
 
 def test_delete_point_hint_not_misleading():
     js = _read("app/web/js/views/points.js")
     assert "已删除知识点" not in js, "知识点已无独立资料，不能再提示资料会被归档"
-    assert "资料与笔记挂在技术栈上，不会受影响" in js
+    assert "技术栈里的文件不会受影响" in js
 
 
 def test_delete_tech_hint_matches_real_archive_dir():
