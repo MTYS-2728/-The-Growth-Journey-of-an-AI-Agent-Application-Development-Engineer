@@ -6,8 +6,14 @@ function inline(text) {
   out = out.replace(/`([^`]+)`/g, '<code>$1</code>');
   out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   out = out.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
-  out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g,
-    '<a href="$2" target="_blank" rel="noreferrer">$1</a>');
+  out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (whole, label, href) => {
+    // 只放行 http/https/mailto/站内相对路径；javascript: / data: 一律降级成纯文本
+    const low = href.toLowerCase();
+    const safe = /^(https?:|mailto:|#|\/|\.{0,2}\/)/.test(low) || !/^[a-z][a-z0-9+.-]*:/.test(low);
+    return safe
+      ? `<a href="${href}" target="_blank" rel="noreferrer">${label}</a>`
+      : label;
+  });
   return out;
 }
 

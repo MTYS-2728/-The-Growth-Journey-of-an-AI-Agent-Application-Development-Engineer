@@ -34,7 +34,15 @@ def upload_photo(ctx: Ctx) -> dict:
         raise ApiError("照片数据解析失败")
     if len(data) > MAX_PHOTO:
         raise ApiError("照片不能超过 5MB")
-    path = config.resume_dir() / f"photo.{ext}"
+    folder = config.resume_dir()
+    # 换格式时必须清掉旧照片，否则读取按 png→jpg 顺序取到的是旧的那张
+    for old in folder.glob("photo.*"):
+        if old.name != f"photo.{ext}" and old.is_file():
+            try:
+                old.unlink()
+            except OSError:
+                pass
+    path = folder / f"photo.{ext}"
     path.write_bytes(data)
     return {"path": f"resume/photo.{ext}", "size": len(data)}
 

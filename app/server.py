@@ -31,16 +31,46 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- 工具 ----
     def _send(self, status: int, body: bytes, content_type: str) -> None:
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        if self.command != "HEAD":
-            self.wfile.write(body)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError, OSError):
+            # 客户端提前断开（刷新、关标签页）：安静收尾，不刷 traceback
+            self.close_connection = True
 
     def _send_json(self, status: int, payload: dict) -> None:
         self._send(status, router.dumps(payload), "application/json; charset=utf-8")
+
+    def _allowed_origins(self) -> set[str]:
+        port = self.server.server_address[1]
+        return {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
+
+    def _check_host(self) -> bool:
+        """Host 必须是本机回环地址，挡住 DNS rebinding。"""
+        host = (self.headers.get("Host") or "").strip().lower()
+        if not host:
+            return True
+        port = self.server.server_address[1]
+        allowed = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+        if host not in allowed:
+            self._send_json(403, {"ok": False, "error": {
+                "code": "FORBIDDEN_HOST", "message": "Host 不被允许"}})
+            return False
+        return True
+
+    def _check_origin(self) -> bool:
+        """只接受本机页面发来的写请求，挡掉跨站表单提交。"""
+        origin = (self.headers.get("Origin") or "").strip().rstrip("/")
+        if origin and origin not in self._allowed_origins():
+            self._send_json(403, {"ok": False, "error": {
+                "code": "FORBIDDEN_ORIGIN", "message": "来源不被允许"}})
+            return False
+        return True
 
     def log_message(self, fmt, *args):  # noqa: A003
         pass
@@ -86,9 +116,41 @@ class Handler(BaseHTTPRequestHandler):
             self._serve_resume_photo()
             return
         body: dict = {}
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            length = -1
+        if length < 0:
+            self.close_connection = True
+            self._send_json(400, {"ok": False, "error": {
+                "code": "BAD_LENGTH", "message": "Content-Length 不合法"}})
+            return
+
+        write = method in ("POST", "PUT", "PATCH", "DELETE")
+        if not self._check_host():
+            return
+        if write and not self._check_origin():
+            return
+        if write:
+            ctype = (self.headers.get("Content-Type") or "").lower()
+            if "application/json" not in ctype:
+                self.close_connection = True
+                self._send_json(415, {"ok": False, "error": {
+                    "code": "BAD_CONTENT_TYPE",
+                    "message": "写请求必须使用 application/json"}})
+                return
+
         if length > MAX_BODY_BYTES:
-            self._send(413, b"payload too large", "text/plain; charset=utf-8")
+            # 不读这块巨大的 body，同时强制关闭连接，避免残留字节被当成下一条请求
+            self.close_connection = True
+            try:
+                self.send_response(413)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", "0")
+                self.send_header("Connection", "close")
+                self.end_headers()
+            except OSError:
+                pass
             return
         if length:
             raw = self.rfile.read(length)
@@ -100,7 +162,13 @@ class Handler(BaseHTTPRequestHandler):
                     "code": "BAD_JSON", "message": "请求体不是合法 JSON"}})
                 return
 
-        status, payload = router.dispatch(method, path, query, body)
+        try:
+            status, payload = router.dispatch(method, path, query, body)
+        except Exception:  # noqa: BLE001  任何漏网异常都转成 JSON，不让连接直接断
+            import traceback
+            traceback.print_exc()
+            status, payload = 500, {"ok": False, "error": {
+                "code": "INTERNAL", "message": "服务器内部错误，请重试"}}
         self._send_json(status, payload)
 
     def _serve_library_raw(self, query: dict) -> None:

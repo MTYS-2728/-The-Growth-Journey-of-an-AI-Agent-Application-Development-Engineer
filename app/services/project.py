@@ -26,6 +26,22 @@ def rel_dir(pid: int) -> str:
     return f"projects/p{pid}"
 
 
+def archive(pid: int) -> str | None:
+    """删除项目时把资料目录挪到 projects/_已删除/p{pid}，不直接销毁。"""
+    src = config.projects_dir() / f"p{pid}"
+    if not src.is_dir():
+        return None
+    target_root = config.projects_dir() / "_已删除"
+    target_root.mkdir(parents=True, exist_ok=True)
+    target = target_root / f"p{pid}"
+    index = 2
+    while target.exists():
+        target = target_root / f"p{pid}-{index}"
+        index += 1
+    src.rename(target)
+    return str(target)
+
+
 def ensure(pid: int, name: str) -> dict:
     """建项目目录，并写一份项目说明模板。"""
     d = folder(pid)
@@ -69,7 +85,10 @@ def list_files(pid: int) -> list[dict]:
     for p in sorted(d.iterdir(), key=lambda x: (not x.is_file(), x.name.lower())):
         if p.name.startswith("."):
             continue
-        st = p.stat()
+        try:
+            st = p.stat()
+        except OSError:
+            continue          # 用户同时在资源管理器里删/移文件，跳过这一项
         items.append({
             "name": p.name,
             "size": st.st_size,
@@ -79,22 +98,37 @@ def list_files(pid: int) -> list[dict]:
     return items
 
 
+_RESERVED_NAMES = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)),
+                   *(f"lpt{i}" for i in range(1, 10))}
+MAX_TEXT_BYTES = 2 * 1024 * 1024
+
+
 def _safe_name(name: str) -> str:
-    name = os.path.basename((name or "").strip())
-    name = name.replace("/", "-").replace("\\", "-")
+    name = (name or "").strip()
+    name = os.path.basename(name).replace("/", "-").replace("\\", "-")
+    name = name.replace(":", "-").strip(" .")
+    if not name or name in (".", ".."):
+        name = "未命名"
+    # Windows 保留名（CON / NUL…）不能当文件名
+    if name.split(".")[0].lower() in _RESERVED_NAMES:
+        name = f"_{name}"
     return name[:80] or "未命名"
 
 
 def read_text(pid: int, name: str) -> str:
-    p = config.projects_dir() / f"p{pid}" / _safe_name(name)
+    p = _resolve_in(pid, name)
     if not p.is_file():
         raise FileNotFoundError("文件不存在")
+    if p.stat().st_size > MAX_TEXT_BYTES:
+        raise ValueError("文件太大（上限 2MB），请直接打开文件夹查看")
     return p.read_text(encoding="utf-8", errors="replace")
 
 
 def save_text(pid: int, name: str, content: str) -> dict:
     folder(pid)
-    p = config.projects_dir() / f"p{pid}" / _safe_name(name)
+    if len(content.encode("utf-8")) > MAX_TEXT_BYTES:
+        raise ValueError("内容太大（上限 2MB）")
+    p = _resolve_in(pid, name)
     p.write_text(content, encoding="utf-8")
     return {"name": p.name, "size": p.stat().st_size}
 
@@ -104,13 +138,13 @@ def save_binary(pid: int, name: str, content_b64: str) -> dict:
     data = base64.b64decode(content_b64 or "")
     if len(data) > MAX_FILE:
         raise ValueError("文件超过 20MB")
-    p = config.projects_dir() / f"p{pid}" / _safe_name(name)
+    p = _resolve_in(pid, name)
     p.write_bytes(data)
     return {"name": p.name, "size": p.stat().st_size}
 
 
 def delete_file(pid: int, name: str) -> None:
-    p = config.projects_dir() / f"p{pid}" / _safe_name(name)
+    p = _resolve_in(pid, name)
     if p.is_file():
         p.unlink()
 
@@ -148,8 +182,12 @@ def _root(pid: int) -> Path:
 
 def _resolve_in(pid: int, name: str) -> Path:
     """把文件名解析成项目目录内的路径；任何越界尝试都直接拒绝。"""
+    raw = (name or "").strip()
+    # 先按原始名字判越界意图，不然 _safe_name 会把「..」洗成「未命名」蒙混过关
+    if not raw or raw in (".", "..") or ".." in raw.replace("\\", "/"):
+        raise ValueError("路径不合法")
     root = _root(pid)
-    target = (root / _safe_name(name)).resolve()
+    target = (root / _safe_name(raw)).resolve()
     if target == root or root not in target.parents:
         raise ValueError("路径不合法")
     return target

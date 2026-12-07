@@ -1,11 +1,13 @@
 """AI 评估：组装上下文 → 调 DeepSeek → 解析结构化结果 → 落库。"""
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
 import urllib.error
 import urllib.request
+from pathlib import Path
 from datetime import datetime
 
 from app import config
@@ -85,31 +87,48 @@ def kb_text(mode: str = "", limit_chars: int = 9000) -> str:
     return "\n\n".join(parts)[:limit_chars]
 
 
+def _kb_path(name: str) -> Path:
+    """知识库只允许 kb_dir 下的 .md 文件；「..」、子目录、特殊保留名一律拒绝。"""
+    raw = (name or "").strip()
+    if not raw or raw in (".", "..") or ".." in raw:
+        raise AIError("文件名不合法", "BAD_NAME")
+    if os.path.basename(raw) != raw:
+        raise AIError("文件名不能包含目录", "BAD_NAME")
+    if not raw.lower().endswith(".md"):
+        raise AIError("知识库只能是 .md 文件", "BAD_NAME")
+    folder = config.kb_dir().resolve()
+    path = (folder / raw).resolve()
+    if not path.is_relative_to(folder):
+        raise AIError("文件名不合法", "BAD_NAME")
+    return path
+
+
 def kb_read(name: str) -> dict:
-    path = config.kb_dir() / os.path.basename(name)
-    if not path.exists():
+    path = _kb_path(name)
+    if not path.is_file():
         raise AIError("知识库文件不存在", "NOT_FOUND")
     return {"name": path.name, "content": path.read_text(encoding="utf-8")}
 
 
 def kb_save(name: str, content: str) -> dict:
-    name = os.path.basename(name or "").strip()
-    if not name:
+    raw = (name or "").strip()
+    if not raw:
         raise AIError("文件名不能为空")
-    if not name.endswith(".md"):
-        name += ".md"
+    if not raw.lower().endswith(".md"):
+        raw += ".md"
     if len(content.encode("utf-8")) > 512 * 1024:
         raise AIError("内容过大（上限 512KB）")
-    path = config.kb_dir() / name
+    path = _kb_path(raw)
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
-    return {"name": name, "size": path.stat().st_size}
+    return {"name": path.name, "size": path.stat().st_size}
 
 
 def kb_delete(name: str) -> dict:
-    path = config.kb_dir() / os.path.basename(name)
-    if path.exists():
+    path = _kb_path(name)
+    if path.is_file():
         path.unlink()
-    return {"name": name}
+    return {"name": path.name}
 
 
 def ensure_kb_seed() -> None:
@@ -142,7 +161,13 @@ def _post(body: dict) -> dict:
     )
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            raw = resp.read().decode("utf-8", "replace")
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError as exc:
+            # 代理 / 网关返回 200 但内容是 HTML 错误页：必须降级，不能 500
+            raise AIError("模型服务返回了非 JSON 内容（可能是代理拦截或网关错误）",
+                          "BAD_RESPONSE") from exc
     except urllib.error.HTTPError as exc:
         detail = ""
         try:
@@ -160,6 +185,13 @@ def _post(body: dict) -> dict:
         raise AIError(f"网络不通，检查代理或网络：{exc.reason}", "NETWORK") from exc
     except TimeoutError as exc:
         raise AIError("模型响应超时，请稍后重试", "TIMEOUT") from exc
+    except AIError:
+        raise
+    except (OSError, ConnectionError, http.client.HTTPException) as exc:
+        # 上游在响应前断开（RemoteDisconnected 不是 URLError）、socket 重置等
+        raise AIError(f"和模型服务的连接中断：{exc}", "NETWORK") from exc
+    except Exception as exc:  # noqa: BLE001  兜底：任何未知传输异常都走降级，不抛 500
+        raise AIError(f"模型请求异常：{exc}", "UPSTREAM") from exc
 
 
 def _parse_json(text: str) -> dict:

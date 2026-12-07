@@ -113,10 +113,20 @@ def _tech_files_of(folder: Path) -> list[dict]:
     if not folder.is_dir():
         return []
     out = []
-    for path in sorted(folder.iterdir()):
-        if not path.is_file() or path.name.startswith(".") or path.name.startswith("~$"):
+    try:
+        entries = sorted(folder.iterdir())
+    except OSError:
+        return []
+    for path in entries:
+        if path.name.startswith(".") or path.name.startswith("~$"):
             continue
-        out.append(_file_node(path))
+        try:
+            if not path.is_file():
+                continue
+            node = _file_node(path)
+        except OSError:
+            continue          # 用户在资源管理器里同时删/移，跳过这一项而不是整个 500
+        out.append(node)
     return out
 
 
@@ -291,13 +301,16 @@ def _walk_tree(path: Path, depth: int = 0) -> list[dict]:
     for entry in entries:
         if entry.name.startswith("."):
             continue
-        if entry.is_dir():
-            items.append({"name": entry.name, "path": _rel(entry), "type": "dir",
-                          "children": _walk_tree(entry, depth + 1)})
-        elif entry.is_file() and not entry.name.startswith("~$"):
-            # 除 .md 外的附件（图片 / PDF / XMind / 压缩包…）也要出现在目录里，
-            # 否则用户把文件放进资料库却看不到。
-            items.append(_file_node(entry))
+        try:
+            if entry.is_dir():
+                items.append({"name": entry.name, "path": _rel(entry), "type": "dir",
+                              "children": _walk_tree(entry, depth + 1)})
+            elif entry.is_file() and not entry.name.startswith("~$"):
+                # 除 .md 外的附件（图片 / PDF / XMind / 压缩包…）也要出现在目录里，
+                # 否则用户把文件放进资料库却看不到。
+                items.append(_file_node(entry))
+        except OSError:
+            continue          # 遍历期间文件被外部删掉
     return items
 
 
@@ -490,11 +503,15 @@ def save_upload(rel_dir: str, filename: str, data_b64: str) -> dict:
     target = folder / safe
     if target.exists():
         stem, ext = target.stem, target.suffix
-        for index in range(2, 100):
+        found = None
+        for index in range(2, 200):
             candidate = folder / f"{stem}-{index}{ext}"
             if not candidate.exists():
-                target = candidate
+                found = candidate
                 break
+        if found is None:
+            raise ValueError("同名文件太多了，请先整理一下再上传")
+        target = found
     target.write_bytes(raw)
     return {"path": _rel(target), "name": target.name, "size": len(raw)}
 

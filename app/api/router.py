@@ -133,11 +133,17 @@ def dispatch(method: str, path: str, query: dict, body: dict) -> tuple[int, dict
         except ApiError as exc:
             return exc.status, {"ok": False,
                                 "error": {"code": exc.code, "message": exc.message}}
-        except Exception as exc:  # noqa: BLE001
+        except (TypeError, ValueError, KeyError) as exc:
+            # 用户输入类型/结构不对：属于请求问题，不该 500，也别把 Python 异常抛给前端
+            traceback.print_exc()
+            return 400, {"ok": False,
+                         "error": {"code": "BAD_INPUT",
+                                   "message": "请求参数格式不对，请检查输入"}}
+        except Exception:  # noqa: BLE001
             traceback.print_exc()
             return 500, {"ok": False,
                          "error": {"code": "INTERNAL",
-                                   "message": f"{type(exc).__name__}: {exc}"}}
+                                   "message": "服务器内部错误，请重试"}}
         _record_snapshot(method, path)
         return 200, {"ok": True, "data": data}
     return 404, {"ok": False, "error": {"code": "NOT_FOUND",

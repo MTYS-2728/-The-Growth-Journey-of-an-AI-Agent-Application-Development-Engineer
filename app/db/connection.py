@@ -65,8 +65,62 @@ def execute(sql: str, params: tuple | list = ()) -> int:
         return cur.lastrowid or cur.rowcount
 
 
+def _stamp() -> str:
+    from datetime import datetime
+    return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _mark_applied(conn: sqlite3.Connection, version: str) -> None:
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+        (version, _stamp()),
+    )
+    conn.commit()
+
+
+def _pre_migration_snapshot(conn: sqlite3.Connection) -> Path | None:
+    """迁移前整库快照，失败可回滚（WAL 模式下直接拷文件会丢数据）。"""
+    try:
+        folder = config.data_dir() / "backups"
+        folder.mkdir(parents=True, exist_ok=True)
+        from datetime import datetime
+        target = folder / f"pre-migrate-{datetime.now().strftime('%Y%m%d-%H%M%S')}.db"
+        dest = sqlite3.connect(str(target))
+        try:
+            conn.backup(dest)
+            dest.execute("PRAGMA quick_check").fetchone()
+        finally:
+            dest.close()
+        return target
+    except (sqlite3.Error, OSError):
+        return None
+
+
+def _restore_snapshot(snapshot: Path | None) -> None:
+    if not snapshot or not snapshot.is_file():
+        return
+    import shutil
+    close()
+    db = config.db_path()
+    for suffix in ("-wal", "-shm"):
+        side = db.with_name(db.name + suffix)
+        if side.exists():
+            try:
+                side.unlink()
+            except OSError:
+                pass
+    try:
+        shutil.copy2(snapshot, db)
+    except OSError:
+        pass
+
+
 def migrate() -> list[str]:
-    """按文件名顺序执行未执行的迁移脚本，返回本次执行的版本列表。"""
+    """按文件名顺序执行迁移；失败要么自愈（半完成），要么回滚到迁移前快照。
+
+    旧实现直接 executescript：ALTER TABLE 已生效、版本没记，崩溃后每次启动
+    都报 duplicate column name，应用永久打不开。现在两种异常分别处理。
+    """
     conn = get_conn()
     conn.execute(
         "CREATE TABLE IF NOT EXISTS schema_migrations ("
@@ -74,21 +128,28 @@ def migrate() -> list[str]:
     )
     conn.commit()
     done = {r["version"] for r in conn.execute("SELECT version FROM schema_migrations")}
+    pending = [p for p in sorted(_MIGRATION_DIR.glob("*.sql")) if p.stem not in done]
+    if not pending:
+        return []
 
+    snapshot = _pre_migration_snapshot(conn)
     applied: list[str] = []
-    for path in sorted(_MIGRATION_DIR.glob("*.sql")):
+    for path in pending:
         version = path.stem
-        if version in done:
-            continue
         sql = path.read_text(encoding="utf-8")
-        conn.executescript(sql)
-        from datetime import datetime
-
-        conn.execute(
-            "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
-            (version, datetime.now().strftime("%Y-%m-%dT%H:%M:%S")),
-        )
-        conn.commit()
+        try:
+            conn.executescript(sql)
+        except sqlite3.OperationalError as exc:
+            msg = str(exc).lower()
+            # 上次跑到一半断了：列 / 表已经在，补记版本即可自愈
+            if "duplicate column name" in msg or "already exists" in msg:
+                _mark_applied(conn, version)
+                applied.append(f"{version}(repair)")
+                continue
+            _restore_snapshot(snapshot)
+            hint = f"，已回滚到 {snapshot.name}" if snapshot else "，建议从备份恢复"
+            raise RuntimeError(f"数据库升级失败（{version}）：{exc}{hint}") from exc
+        _mark_applied(conn, version)
         applied.append(version)
     return applied
 
@@ -124,6 +185,13 @@ def _sync_docs() -> None:
     if not src.is_dir():
         return
     dst = config.docs_dir()
+    # 同一个版本只同步一次：用户改过的说明文档重启不该被还原；升级才覆盖为新版
+    stamp = dst / ".synced-version"
+    try:
+        if stamp.is_file() and stamp.read_text(encoding="utf-8").strip() == config.APP_VERSION:
+            return
+    except OSError:
+        pass
     skip = {"07-需求与变更记录.md"}
     for item in src.glob("*.md"):
         if item.name in skip:
@@ -142,6 +210,11 @@ def _sync_docs() -> None:
             shutil.copy2(merged, folder / merged.name)
         except OSError:
             pass
+
+    try:
+        stamp.write_text(config.APP_VERSION, encoding="utf-8")
+    except OSError:
+        pass
 
 
 def init_database() -> dict:

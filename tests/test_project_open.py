@@ -82,8 +82,8 @@ def test_open_file_cannot_reach_other_project(isolated):
     other = tmp / "projects" / f"p{p2}"
     other.mkdir(parents=True, exist_ok=True)
     (other / "secret.md").write_text("机密", encoding="utf-8")
-    # _safe_name 先取 basename，跨目录写法会被压成普通文件名，不会读到别的项目
-    with pytest.raises(FileNotFoundError):
+    # 越界写法在 _resolve_in 就被拒（含 .. 一律 ValueError），读不到别的项目
+    with pytest.raises(ValueError):
         project_service.open_file(p1, f"../p{p2}/secret.md")
     assert calls == []
 

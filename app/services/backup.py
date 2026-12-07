@@ -44,7 +44,9 @@ _backup_lock = RLock()
 def _prune_backups(max_count: int = BACKUP_MAX_COUNT,
                    max_bytes: int = BACKUP_MAX_BYTES, protected: Path | None = None) -> dict:
     """从最旧的开始轮转，至少保留本次已校验的快照。"""
-    files = sorted(config.backup_dir().glob("*.db"), key=lambda p: (p.stat().st_mtime_ns, p.name))
+    files = sorted((p for p in config.backup_dir().glob("*.db")
+                    if not p.name.startswith("pre-migrate-")),
+                   key=lambda p: (p.stat().st_mtime_ns, p.name))
     total = sum(p.stat().st_size for p in files)
     count = len(files)
     removed = []
@@ -125,7 +127,9 @@ def backup() -> dict:
 
 def backup_info() -> dict:
     folder = config.backup_dir()
-    files = sorted((p for p in folder.glob("*.db") if p.is_file()),
+    # 迁移前的 pre-migrate 快照不算"用户备份"，单独保留、不计入份数上限
+    files = sorted((p for p in folder.glob("*.db")
+                    if p.is_file() and not p.name.startswith("pre-migrate-")),
                    key=lambda p: p.stat().st_mtime, reverse=True)
     latest = files[0] if files else None
     return {
@@ -145,10 +149,15 @@ def backup_info() -> dict:
 def export_file() -> dict:
     folder = config.data_dir() / "exports"
     folder.mkdir(parents=True, exist_ok=True)
-    name = f"agentpath-{datetime.now():%Y%m%d-%H%M}.json"
+    name = f"agentpath-{datetime.now():%Y%m%d-%H%M%S}.json"
     target = folder / name
+    index = 2
+    while target.exists():            # 同一秒连点两次也不覆盖
+        target = folder / f"agentpath-{datetime.now():%Y%m%d-%H%M%S}-{index}.json"
+        index += 1
     target.write_text(json.dumps(export_payload(), ensure_ascii=False, indent=2),
                       encoding="utf-8")
+    name = target.name
     return {"name": name, "path": str(target), "size": target.stat().st_size}
 
 
@@ -265,8 +274,13 @@ def import_payload(payload: dict, mode: str = "merge") -> dict:
 
 
 def reset(mode: str = "progress") -> dict:
-    """progress: 完成情况归零；factory: 清空数据并重建内置清单（含 AI 历史）。"""
+    """progress: 完成情况归零；factory: 清空数据并重建内置清单（含 AI 历史）。
+
+    factory 不可逆，清空前强制留一份快照，失败就取消。
+    """
+    snapshot = None
     if mode == "factory":
+        snapshot = backup()["name"]
         with tx() as conn:
             conn.execute("DELETE FROM point")
             conn.execute("DELETE FROM tech")
@@ -278,7 +292,7 @@ def reset(mode: str = "progress") -> dict:
     else:
         with tx() as conn:
             conn.execute("UPDATE point SET status = 0, updated_at = ?", (_iso(),))
-    return {"mode": mode}
+    return {"mode": mode, "snapshot": snapshot}
 
 
 def stats() -> dict:

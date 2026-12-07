@@ -11,9 +11,10 @@ async function request(method, path, { query, body } = {}) {
     if (qs) url += `?${qs}`;
   }
   const init = { method, headers: {} };
-  if (body !== undefined) {
+  // 写请求统一带 JSON：服务端据此挡掉跨站表单提交
+  if (method !== 'GET') {
     init.headers['Content-Type'] = 'application/json';
-    init.body = JSON.stringify(body);
+    init.body = JSON.stringify(body === undefined ? {} : body);
   }
   let payload;
   // AI 评估要走外网，可能几十秒；其余接口 60 秒足够，卡住就明确报错而不是一直转

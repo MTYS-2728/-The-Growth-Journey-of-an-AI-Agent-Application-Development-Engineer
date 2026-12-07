@@ -113,6 +113,11 @@ def delete_item(ctx: Ctx) -> dict:
     pid = int(ctx.params[0])
     if not project_repo.get(pid):
         raise ApiError("项目不存在", "NOT_FOUND", 404)
+    # 资料目录不直接销毁：挪到 _已删除 归档，误删还能找回来
+    try:
+        project_service.archive(pid)
+    except OSError:
+        pass
     project_repo.delete(pid)
     return {"id": pid}
 
