@@ -21,7 +21,7 @@ let openToken = 0;
 let busyTimer = null;
 let outlineBootTimer = null;
 
-const MD_NAMES = ['资料.md', '笔记.md'];
+const MD_NAMES = [];  // 不再有固定的「资料 / 笔记」概念，文件名完全由用户决定
 
 /* 让浏览器真正完成一次绘制，再开始会阻塞主线程的同步工作 */
 function nextPaint() {
@@ -183,10 +183,8 @@ function renderMain(root) {
       <h3>这个技术栈还没有资料</h3>
       <p>想写什么就建什么，系统不会再自动生成空文件。</p>
       <div class="row">
-        <button class="btn primary" data-new-file="资料.md">新建资料</button>
-        <button class="btn" data-new-file="笔记.md">新建笔记</button>
-        <button class="btn" data-custom-file>新建 md 文件</button>
-        <button class="btn" data-upload-here>上传附件</button>
+        <button class="btn primary" data-custom-file>新建 md 文件</button>
+        <button class="btn" data-upload-here>上传文件</button>
       </div>
     </div>` : `<div class="empty" style="flex:1"><div class="ico">◧</div>
              左边展开领域，点一个技术栈就能建资料或笔记</div>`;
@@ -429,6 +427,8 @@ function mountEditor(root, host) {
     ],
   });
   localizeToolbar(host);
+  // 工具栏按钮不进 Tab 序列：否则在编辑器里按 Tab 会先跳到工具栏、再跳到侧边栏
+  host.querySelectorAll('button').forEach((btn) => { btn.tabIndex = -1; });
   editor.on('change', () => {
     if (!current.isMd) return;
     // 关键：不要在每次按键时 getMarkdown() 序列化整篇文档。
@@ -444,8 +444,21 @@ function mountEditor(root, host) {
     if (e.ctrlKey && e.key.toLowerCase() === 's') {
       e.preventDefault();
       save(root);
+      return;
     }
-  });
+    // Tab 只应在正文里缩进；若焦点跑到工具栏/容器，浏览器会把它送到外侧侧边栏。
+    // 这里把焦点拉回可编辑区，并让编辑器自己处理缩进。
+    if (e.key === 'Tab') {
+      const prose = host.querySelector('.toastui-editor-contents[contenteditable="true"]');
+      const code = host.querySelector('.toastui-editor-md-container textarea');
+      const editable = prose || code;
+      if (editable && !editable.contains(document.activeElement)
+          && document.activeElement !== editable) {
+        e.preventDefault();
+        editable.focus();
+      }
+    }
+  }, true);
   // 双击代码块 / 代码表格整段复制：表格写代码时不用再手动一点点选
   host.addEventListener('dblclick', async (e) => {
     let target = e.target.closest('.toastui-editor-contents pre');
@@ -685,7 +698,8 @@ function bindTree(root) {
           const info = await api.get(`/api/library/tech/${techId}`);
           if (info.ok) {
             renderTree(root);            // 树数据已在内存里，不必再请求一次全树
-            if (!info.data.doc_exists) {
+            const first = (info.data.files || [])[0];
+            if (!first) {
               destroyEditor();
               current = { path: '', dir, techId, content: '', dirty: false,
                           isMd: true, emptyTechId: techId };
@@ -693,11 +707,16 @@ function bindTree(root) {
               renderMain(root);
               return;
             }
-            await openFile(root, info.data.doc);
+            await openFile(root, first.path);
             return;
           }
         }
-        await openFile(root, `${dir}/资料.md`);
+        // 非自定义技术栈（说明文档等）：空目录就显示空态，不再硬找资料.md
+        destroyEditor();
+        current = { path: '', dir, techId: null, content: '', dirty: false,
+                    isMd: true, emptyTechId: null };
+        highlightCurrent(root);
+        renderMain(root);
       } finally {
         pointEl.classList.remove('pending');
       }
@@ -897,9 +916,20 @@ export async function render(root, params = {}) {
       expanded.add(res.data.dir.split('/')[0]);
       expanded.add(res.data.dir);
       renderTree(root);              // 首次 loadTree 已取到全树，不再重复请求
-      await openFile(root, params.tab === 'note' ? res.data.note : res.data.doc);
+      const files = res.data.files || [];
+      const wanted = files.find((f) => f.name === params.file)
+        || files.find((f) => f.path === params.path)
+        || files[0];
+      if (wanted) await openFile(root, wanted.path);
+      else {
+        current = { path: '', dir: res.data.dir, techId: Number(params.techId),
+                    content: '', dirty: false, isMd: true,
+                    emptyTechId: Number(params.techId) };
+        highlightCurrent(root);
+        renderMain(root);
+      }
     } else {
-      toast('没找到这个技术栈的资料', 'err');
+      toast('没找到这个技术栈', 'err');
     }
     return;
   }

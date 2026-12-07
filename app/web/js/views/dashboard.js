@@ -69,8 +69,7 @@ function focusCard(d) {
         <div class="sub">${esc(p.tech_name)} · ${p.status === 1 ? '学习中' : '未开始'} · ${['', '了解', '常用', '核心'][p.importance] || '自定义'}知识点</div>
         <div class="row">
           <button class="btn primary" data-open="point">查看知识点</button>
-          <button class="btn" data-open="doc">打开资料</button>
-          <button class="btn" data-open="note">打开笔记</button>
+          <button class="btn" data-open="tech">打开技术栈文件</button>
         </div>` : `<div class="empty">${d.counts.total ? '所有知识点已掌握' : '清单里还没有知识点'}</div>`}
     </div></div>`;
 }
@@ -323,7 +322,7 @@ export async function render(root) {
     el.onclick = () => {
       const p = d.next_point;
       if (el.dataset.open === 'point') go('points', { tech: p.tech_id, pointCode: p.code });
-      else go('library', { techId: p.tech_id, tab: el.dataset.open });
+      else go('library', { techId: p.tech_id });
     };
   });
 

@@ -99,27 +99,31 @@ def rename_tech_dir(domain_name: str, old_name: str, new_name: str) -> bool:
     return True
 
 
+def _tech_files_of(folder: Path) -> list[dict]:
+    """列出目录里真实存在的文件；不再区分「资料 / 笔记」，一视同仁。"""
+    if not folder.is_dir():
+        return []
+    out = []
+    for path in sorted(folder.iterdir()):
+        if not path.is_file() or path.name.startswith(".") or path.name.startswith("~$"):
+            continue
+        out.append(_file_node(path))
+    return out
+
+
 def _tech_dir_info(row: dict) -> dict:
-    """只返回路径与存在性，绝不自动建目录或写文件。"""
+    """只读：返回目录与实际文件列表，绝不建目录、绝不写模板。"""
     rel_dir = tech_dir_of(row)
     folder = _root() / rel_dir
-    doc = f"{rel_dir}/{DOC_NAME}"
-    note = f"{rel_dir}/{NOTE_NAME}"
     return {
         "dir": rel_dir,
-        "doc": doc,
-        "note": note,
-        "doc_exists": (folder / DOC_NAME).is_file(),
-        "note_exists": (folder / NOTE_NAME).is_file(),
         "exists": folder.is_dir(),
+        "files": _tech_files_of(folder),
     }
 
 
 def ensure_all() -> dict:
-    """启动时只归档旧目录，不再给每个技术栈补建资料 / 笔记。
-
-    资料文件由用户自己决定什么时候建、建什么名字，空技术栈就是空的。
-    """
+    """启动时只归档旧目录；不再给任何技术栈补建文件。"""
     _archive_legacy()
     return {"created": 0, "techs": len(_tech_rows())}
 
@@ -136,7 +140,7 @@ def tech_files(tech_id: int) -> dict:
 
 
 def create_tech_file(tech_id: int, name: str) -> dict:
-    """按需新建 .md 文件：资料 / 笔记用模板，其他文件只给一个标题。"""
+    """按需新建 .md 文件，名字完全由用户决定，不再套「资料 / 笔记」模板。"""
     row = next((r for r in _tech_rows() if r["id"] == tech_id), None)
     if not row:
         raise LookupError("技术栈不存在")
@@ -148,13 +152,7 @@ def create_tech_file(tech_id: int, name: str) -> dict:
     if target.exists():
         raise FileExistsError(f"「{name}」已经存在")
     folder.mkdir(parents=True, exist_ok=True)
-    if name == DOC_NAME:
-        text = _doc_template(row["name"], row.get("domain_name") or "")
-    elif name == NOTE_NAME:
-        text = _note_template(row["name"])
-    else:
-        text = f"# {target.stem}\n\n"
-    target.write_text(text, encoding="utf-8")
+    target.write_text(f"# {target.stem}\n\n", encoding="utf-8")
     return {"path": _rel(target), "name": name, "dir": _rel(folder)}
 
 
@@ -229,21 +227,7 @@ def tree() -> dict:
         group = groups.setdefault(domain, {"key": domain, "label": domain,
                                            "path": _safe(domain, 24), "type": "dir",
                                            "children": []})
-        folder = root / rel_dir
-        files = []
-        if folder.is_dir():
-            for name in (DOC_NAME, NOTE_NAME):
-                path = folder / name
-                if path.exists():
-                    files.append(_file_node(path))
-            for extra in sorted(folder.iterdir()):
-                if extra.name in (DOC_NAME, NOTE_NAME) or extra.name.startswith("."):
-                    continue
-                # 手动放进目录的文件（例如 .xmind）也要列出来，不能只认上传白名单
-                if extra.is_file() and not extra.name.startswith("~$"):
-                    node = _file_node(extra)
-                    node["attachment"] = True
-                    files.append(node)
+        files = _tech_files_of(root / rel_dir)
 
         group["children"].append({
             "name": row["name"], "path": rel_dir, "type": "dir",
@@ -510,5 +494,5 @@ def archive_tech_dir(tech_id: int) -> None:
 def stats() -> dict:
     rows = _tech_rows()
     root = _root()
-    with_doc = sum(1 for r in rows if (root / tech_dir_of(r) / DOC_NAME).exists())
+    with_doc = sum(1 for r in rows if _tech_files_of(root / tech_dir_of(r)))
     return {"techs": len(rows), "with_doc": with_doc, "root": str(root)}

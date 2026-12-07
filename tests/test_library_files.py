@@ -51,8 +51,8 @@ def test_startup_does_not_create_template_files(isolated):
 def test_new_tech_has_no_files_and_no_dir(isolated):
     tech_id = _new_tech()
     info = library.tech_files(tech_id)
-    assert info["doc_exists"] is False
-    assert info["note_exists"] is False
+    assert info["files"] == []
+    assert info["exists"] is False
     assert not _lib_path(isolated, info["dir"]).exists(), "连目录都不该预建"
 
 
@@ -60,31 +60,30 @@ def test_tech_docs_is_read_only(isolated):
     tech_id = _new_tech()
     status, resp = router.dispatch("GET", f"/api/library/tech/{tech_id}", {}, {})
     assert status == 200
-    assert resp["data"]["doc_exists"] is False
-    assert resp["data"]["note_exists"] is False
+    assert resp["data"]["files"] == []
+    assert resp["data"]["exists"] is False
     assert not _lib_path(isolated, resp["data"]["dir"]).exists(), "查询接口不能写文件"
 
 
 # ---------------------------------------------------------------- 按需新建
-def test_create_doc_uses_template(isolated):
+def test_create_doc_has_no_special_template(isolated):
+    """即使文件名叫「资料.md」也只是普通文件，不再套固定模板。"""
     tech_id = _new_tech()
     status, resp = router.dispatch("POST", f"/api/library/tech/{tech_id}/new", {},
                                    {"name": "资料.md"})
     assert status == 200, resp
     path = _lib_path(isolated, resp["data"]["path"])
     assert path.is_file()
-    text = path.read_text(encoding="utf-8")
-    assert "测试技术栈ABC · 资料" in text
-    assert "## 核心概念" in text
+    assert path.read_text(encoding="utf-8") == "# 资料\n\n"
 
 
-def test_create_note_uses_template(isolated):
+def test_create_note_has_no_special_template(isolated):
     tech_id = _new_tech()
     status, resp = router.dispatch("POST", f"/api/library/tech/{tech_id}/new", {},
                                    {"name": "笔记.md"})
     assert status == 200, resp
     text = _lib_path(isolated, resp["data"]["path"]).read_text(encoding="utf-8")
-    assert "测试技术栈ABC · 笔记" in text and "## 我的理解" in text
+    assert text == "# 笔记\n\n"
 
 
 def test_create_custom_md_file(isolated):
@@ -144,14 +143,34 @@ def test_route_registered():
     assert ("POST", r"^/api/library/tech/(\d+)/new$") in patterns
 
 
-def test_frontend_has_no_auto_create():
+def test_frontend_has_no_doc_note_dichotomy():
     js = (ROOT / "app/web/js/views/library.js").read_text(encoding="utf-8")
-    assert "doc_exists" in js
-    assert "data-new-file" in js and "data-custom-file" in js
+    assert "data-custom-file" in js
+    assert "data-new-file=\"资料.md\"" not in js, "不该再有「新建资料」快捷入口"
+    assert "data-new-file=\"笔记.md\"" not in js
+    assert "info.data.files" in js, "以实际文件列表为准"
     assert "补建一次再重试" not in js, "404 自动补建已移除"
     assert "不会再自动生成空文件" in js
 
 
+def test_frontend_tab_focus_fix():
+    js = (ROOT / "app/web/js/views/library.js").read_text(encoding="utf-8")
+    assert "e.key === 'Tab'" in js
+    assert "editable.focus()" in js, "Tab 要把焦点拉回编辑区"
+    assert "btn.tabIndex = -1" in js, "工具栏按钮不进 Tab 序列"
+
+
+def test_prompts_merged_and_private():
+    root = ROOT / "docs/prompts"
+    assert (root / "提示词合辑.md").is_file()
+    assert len(list(root.glob("*.md"))) == 1, "提示词只留一个合辑文件"
+    text = (root / "提示词合辑.md").read_text(encoding="utf-8")
+    for secret in ("2535187322@qq.com", "胡宇阳", "mo_hyy", "120.26.183.6"):
+        assert secret not in text, f"合辑里仍有 {secret}"
+    gi = (ROOT / ".gitignore").read_text(encoding="utf-8")
+    assert "docs/prompts/" in gi
+
+
 def test_version_bumped():
     parts = config.APP_VERSION.split(".")
-    assert tuple(map(int, parts)) >= (3, 6, 0)
+    assert tuple(map(int, parts)) >= (3, 6, 1)
