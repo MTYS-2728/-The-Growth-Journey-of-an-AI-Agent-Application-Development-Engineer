@@ -133,7 +133,7 @@ def dispatch(method: str, path: str, query: dict, body: dict) -> tuple[int, dict
         except ApiError as exc:
             return exc.status, {"ok": False,
                                 "error": {"code": exc.code, "message": exc.message}}
-        except (TypeError, ValueError, KeyError) as exc:
+        except (TypeError, ValueError, KeyError, AttributeError) as exc:
             # 用户输入类型/结构不对：属于请求问题，不该 500，也别把 Python 异常抛给前端
             traceback.print_exc()
             return 400, {"ok": False,

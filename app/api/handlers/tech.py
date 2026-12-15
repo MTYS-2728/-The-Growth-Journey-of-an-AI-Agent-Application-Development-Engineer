@@ -46,7 +46,8 @@ def update_item(ctx: Ctx) -> dict:
     if name and name != tech["name"]:
         if len(name) > 20:
             raise ApiError("名称请控制在 20 字以内")
-        if tech_repo.get_by_name(name):
+        existing = tech_repo.get_by_name(name)
+        if existing and existing["id"] != tech_id:
             raise ApiError("这个技术栈已经存在了")
         dom = domain_repo.get(tech["domain"])
         try:

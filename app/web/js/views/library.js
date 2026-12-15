@@ -234,6 +234,7 @@ function renderMain(root) {
 
 /* 空态里的「新建 md / 上传」按钮在 #lib-main 内，树的委托收不到，这里单独绑 */
 function bindMainActions(root, main) {
+  bindDrop(root, main);
   main.onclick = async (e) => {
     if (e.target.closest('[data-custom-file]')) {
       e.preventDefault();
@@ -556,6 +557,224 @@ function mountEditor(root, host) {
       toast('复制失败，请手动选中', 'err');
     }
   });
+  setupEditorExtras(root, host);
+}
+
+/* ---------------- 编辑器增强：行内代码 / 代码块 / 表格工具条 ---------------- */
+let ctxBarCleanup = null;
+
+const TABLE_BAR_HTML = `
+  <span class="ed-ctx-label">表格</span>
+  <button type="button" data-ed="addRowToUp" title="在当前行上方插入一行">↑ 插行</button>
+  <button type="button" data-ed="addRowToDown" title="在当前行下方插入一行">↓ 插行</button>
+  <button type="button" data-ed="removeRow" title="删除当前行">删行</button>
+  <i class="ed-ctx-sep"></i>
+  <button type="button" data-ed="addColumnToLeft" title="在当前列左侧插入一列">← 插列</button>
+  <button type="button" data-ed="addColumnToRight" title="在当前列右侧插入一列">→ 插列</button>
+  <button type="button" data-ed="removeColumn" title="删除当前列">删列</button>
+  <i class="ed-ctx-sep"></i>
+  <button type="button" data-align="left" title="整列左对齐">左</button>
+  <button type="button" data-align="center" title="整列居中">中</button>
+  <button type="button" data-align="right" title="整列右对齐">右</button>
+  <i class="ed-ctx-sep"></i>
+  <button type="button" data-wide="1" title="切换表格撑满/自适应">撑满</button>
+  <button type="button" data-ed="removeTable" class="danger" title="删除整个表格">删表格</button>
+`;
+const CODE_BAR_HTML = `
+  <span class="ed-ctx-label">代码块</span>
+  <button type="button" data-code-act="selectall">选中全部</button>
+  <button type="button" data-code-act="copy">复制</button>
+  <button type="button" data-code-act="unblock" title="把代码块转回普通段落">转为段落</button>
+`;
+
+function editorContext(host) {
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount) return null;
+  let node = sel.anchorNode;
+  if (!node) return null;
+  if (node.nodeType === 3) node = node.parentElement;
+  const contents = host.querySelector('.toastui-editor-contents');
+  if (!contents || !node || !contents.contains(node)) return null;
+  if (node.closest('td, th')) return { type: 'table', cell: node.closest('td, th') };
+  if (node.closest('pre')) return { type: 'code', pre: node.closest('pre') };
+  return null;
+}
+
+/* 改了 DOM 选区后要等 ProseMirror 收到 selectionchange 同步状态，再执行命令 */
+function deferEditorExec(name, payload) {
+  setTimeout(() => {
+    try { if (editor) editor.exec(name, payload); } catch (err) { /* 编辑器已关 */ }
+  }, 0);
+}
+
+/* 行内代码：光标在 code 里 / 只选中一部分时，原生 toggle 只会叠加。这里扩选整个 code 再切换 */
+function toggleInlineCodeFix() {
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount) return false;
+  const range = sel.getRangeAt(0);
+  const asEl = (n) => (n && n.nodeType === 3 ? n.parentElement : n);
+  const a = asEl(range.startContainer);
+  const b = asEl(range.endContainer);
+  const hit = (el) => (el && el.closest ? el.closest('code') : null);
+  const code = hit(a) || hit(b);
+  if (!code || code.closest('pre')) return false;   // 代码块里的 code 不走这里
+  if (!code.contains(a) || !code.contains(b)) return false;
+  const r = document.createRange();
+  r.selectNodeContents(code);
+  sel.removeAllRanges();
+  sel.addRange(r);
+  deferEditorExec('code');
+  return true;
+}
+
+/* 代码块：Toast UI 的 codeBlock 命令不是 toggle，这里注册一个自定义命令把代码块拆回普通段落 */
+function registerEditorCommands() {
+  if (!editor || typeof editor.addCommand !== 'function') return;
+  if (editor.__unblockRegistered) return;
+  editor.__unblockRegistered = true;
+  // eslint-disable-next-line no-unused-vars
+  editor.addCommand('wysiwyg', 'unblockCode', (payload, state, dispatch) => {
+    const doc = state.doc;
+    let hit = null;
+    doc.nodesBetween(state.selection.from, state.selection.to, (node, pos) => {
+      if (hit) return false;
+      if (node.type.name === 'codeBlock') { hit = { node, pos }; return false; }
+      return true;
+    });
+    if (!hit) {
+      const $from = state.selection.$from;
+      for (let d = $from.depth; d > 0; d--) {
+        if ($from.node(d).type.name === 'codeBlock') {
+          hit = { node: $from.node(d), pos: $from.before(d) };
+          break;
+        }
+      }
+    }
+    if (!hit) return false;
+    const paragraph = state.schema.nodes.paragraph;
+    if (!paragraph) return false;
+    if (dispatch) {
+      const lines = hit.node.textContent.split('\n');
+      const nodes = lines.map((line) => (line
+        ? paragraph.create(null, state.schema.text(line))
+        : paragraph.create(null)));
+      const tr = state.tr.replaceWith(hit.pos, hit.pos + hit.node.nodeSize,
+        nodes.length ? nodes : paragraph.create(null));
+      dispatch(tr.scrollIntoView());
+    }
+    return true;
+  });
+}
+
+function exitCodeBlockFix() {
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount) return false;
+  let node = sel.anchorNode;
+  if (!node) return false;
+  if (node.nodeType === 3) node = node.parentElement;
+  const pre = node.closest && node.closest('pre');
+  if (!pre) return false;
+  try { editor.exec('unblockCode'); } catch (err) { return false; }
+  return true;
+}
+
+function selectCodeBlockContents(pre) {
+  const sel = window.getSelection();
+  const r = document.createRange();
+  r.selectNodeContents(pre);
+  sel.removeAllRanges();
+  sel.addRange(r);
+}
+
+function setupEditorExtras(root, host) {
+  const tb = host.querySelector('.toastui-editor-toolbar');
+  if (!tb) return;
+  registerEditorCommands();
+
+  // 工具栏「行内代码 / 代码块」按钮：智能切换，解决光标在代码里消除不掉的问题
+  const onTbClick = (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    if (btn.classList.contains('code')) {
+      if (toggleInlineCodeFix()) { e.preventDefault(); e.stopImmediatePropagation(); }
+    } else if (btn.classList.contains('codeblock')) {
+      if (exitCodeBlockFix()) { e.preventDefault(); e.stopImmediatePropagation(); }
+    }
+  };
+  host.addEventListener('click', onTbClick, true);
+
+  const bar = document.createElement('div');
+  bar.className = 'ed-ctx';
+  bar.hidden = true;
+  tb.insertAdjacentElement('afterend', bar);
+
+  const syncWide = () => {
+    const wide = localStorage.getItem('lib.tblWide') === '1';
+    host.classList.toggle('tbl-wide', wide);
+    const b = bar.querySelector('[data-wide]');
+    if (b) b.textContent = wide ? '自适应' : '撑满';
+  };
+
+  let lastKey = '';
+  let raf = 0;
+  const paintBar = () => {
+    raf = 0;
+    const ctx = editorContext(host);
+    const key = ctx ? ctx.type : '';
+    if (key === lastKey) return;
+    lastKey = key;
+    bar.hidden = !ctx;
+    if (!ctx) { bar.innerHTML = ''; return; }
+    bar.innerHTML = ctx.type === 'table' ? TABLE_BAR_HTML : CODE_BAR_HTML;
+    bar.querySelectorAll('button').forEach((b) => { b.tabIndex = -1; });
+    if (ctx.type === 'table') syncWide();
+  };
+  const onSel = () => { if (!raf) raf = requestAnimationFrame(paintBar); };
+  document.addEventListener('selectionchange', onSel);
+
+  // 点工具条按钮不能把正文选区弄丢（否则 exec 找不到表格/代码块）
+  bar.addEventListener('mousedown', (e) => e.preventDefault());
+  bar.addEventListener('click', async (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    if (btn.dataset.wide) {
+      localStorage.setItem('lib.tblWide', localStorage.getItem('lib.tblWide') === '1' ? '0' : '1');
+      syncWide();
+      return;
+    }
+    if (btn.dataset.align) {
+      try { editor.exec('alignColumn', { align: btn.dataset.align }); } catch (err) { /* 老版本无此命令 */ }
+      return;
+    }
+    if (btn.dataset.ed) {
+      try { editor.exec(btn.dataset.ed); } catch (err) { toast('这个操作在当前版本不可用', 'err'); }
+      return;
+    }
+    const act = btn.dataset.codeAct;
+    if (!act) return;
+    const ctx = editorContext(host);
+    if (!ctx || ctx.type !== 'code') return;
+    if (act === 'selectall') {
+      selectCodeBlockContents(ctx.pre);
+      return;
+    }
+    if (act === 'copy') {
+      try {
+        await navigator.clipboard.writeText(ctx.pre.innerText || '');
+        toast('已复制这个代码块', 'ok');
+      } catch (err) { toast('复制失败，请手动选中', 'err'); }
+      return;
+    }
+    if (act === 'unblock') {
+      try { editor.exec('unblockCode'); } catch (err) { /* 命令不可用 */ }
+    }
+  });
+
+  ctxBarCleanup = () => {
+    document.removeEventListener('selectionchange', onSel);
+    if (raf) cancelAnimationFrame(raf);
+    host.removeEventListener('click', onTbClick, true);
+  };
 }
 
 let outlineTimer = null;
@@ -657,6 +876,7 @@ function destroyEditor() {
     try { editor.destroy(); } catch (err) { /* 已被 DOM 移除 */ }
     editor = null;
   }
+  if (ctxBarCleanup) { ctxBarCleanup(); ctxBarCleanup = null; }
 }
 
 async function loadTree(root) {
@@ -790,6 +1010,34 @@ function bindTree(root) {
       renderTree(root);
     }
   };
+
+  // 外部文件可以直接拖到某个技术栈节点上，上传到该技术栈目录
+  // 注意 renderTree 每次都会重绑 onclick，但 addEventListener 会叠加，所以只挂一次
+  if (box._dropBound) return;
+  box._dropBound = true;
+  box.addEventListener('dragover', (e) => {
+    if (!hasDroppedFiles(e)) return;
+    const point = e.target.closest('.lib-node.point');
+    if (!point) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    box.querySelectorAll('.drop-on').forEach((n) => { if (n !== point) n.classList.remove('drop-on'); });
+    point.classList.add('drop-on');
+  });
+  box.addEventListener('dragleave', (e) => {
+    const point = e.target.closest('.lib-node.point');
+    if (point) point.classList.remove('drop-on');
+  });
+  box.addEventListener('drop', async (e) => {
+    if (!hasDroppedFiles(e)) return;
+    const point = e.target.closest('.lib-node.point');
+    if (!point) return;
+    e.preventDefault();
+    point.classList.remove('drop-on');
+    const files = Array.from(e.dataTransfer.files || []);
+    if (!files.length) return;
+    await uploadFiles(root, files, point.dataset.point);
+  });
 }
 
 async function openFile(root, path) {
@@ -883,34 +1131,95 @@ function pickFiles(root, dir = '') {
   uploadInput.value = '';
   uploadInput.onchange = async () => {
     const files = Array.from(uploadInput.files || []);
+    uploadInput.value = '';
     if (!files.length) return;
-    let okCount = 0;
-    for (const file of files) {
-      if (file.size > 20 * 1024 * 1024) {
-        toast(`${file.name} 超过 20MB，跳过`, 'err');
-        continue;
-      }
-      const data = await readAsBase64(file);
-      const res = await api.post('/api/library/upload', {
-        dir: targetDir, name: file.name, data,
-      });
-      if (res.ok) okCount += 1;
-      else toast(`${file.name}: ${res.error.message}`, 'err');
-    }
-    if (okCount) {
-      toast(`已上传 ${okCount} 个文件`, 'ok');
-      if (dir) {
-        expanded.add(dir);
-        await loadTree(root);
-        // 空态上传后 current.path 是空的，别拿空路径去发请求
-        if (current.path && current.dir === dir) await openFile(root, current.path);
-        else { highlightCurrent(root); renderMain(root); }
-      } else {
-        await refreshAttachments(root);
-      }
-    }
+    await uploadFiles(root, files, targetDir);
   };
   uploadInput.click();
+}
+
+/* 选择文件与外部拖入共用：顺序上传、超限跳过、失败逐个提示 */
+async function uploadFiles(root, files, dir, { insertIntoEditor = false } = {}) {
+  const targetDir = dir || current.dir;
+  if (!targetDir) return toast('请先选一个技术栈', 'err');
+  let okCount = 0;
+  const uploaded = [];
+  for (const file of files) {
+    if (!file || !file.name) continue;
+    if (file.size > 20 * 1024 * 1024) {
+      toast(`${file.name} 超过 20MB，跳过`, 'err');
+      continue;
+    }
+    const data = await readAsBase64(file);
+    const res = await api.post('/api/library/upload', {
+      dir: targetDir, name: file.name, data,
+    });
+    if (res.ok) { okCount += 1; uploaded.push(res.data); }
+    else toast(`${file.name}: ${res.error.message}`, 'err');
+  }
+  if (!okCount) return 0;
+  toast(`已上传 ${okCount} 个文件`, 'ok');
+  expanded.add(targetDir);
+  await loadTree(root);
+  // 正开着编辑器时别整块重渲染（会丢掉光标和撤销记录），只刷新树与底部
+  if (insertIntoEditor && editor && current.isMd && current.dir === targetDir) {
+    for (const item of uploaded) {
+      if (!/\.(png|jpe?g|gif|webp|bmp)$/i.test(item.name)) continue;
+      try {
+        editor.exec('addImage', {
+          imageUrl: `/api/library/raw?path=${encodeURIComponent(item.path)}`,
+          altText: item.name.replace(/\.[^.]+$/, ''),
+        });
+      } catch (err) { /* 图片挂不上就留在目录里，手动插入 */ }
+    }
+  } else if (current.isMd && current.path && current.dir === targetDir) {
+    highlightCurrent(root);
+    renderFoot(root);
+  } else if (current.path && !current.isMd && current.dir === targetDir) {
+    highlightCurrent(root);
+    renderFoot(root);
+  } else {
+    highlightCurrent(root);
+    renderMain(root);
+  }
+  return okCount;
+}
+
+function hasDroppedFiles(e) {
+  const types = e.dataTransfer && e.dataTransfer.types;
+  return !!types && Array.from(types).includes('Files');
+}
+
+function bindDrop(root, main) {
+  if (main._dropBound) return;      // main 是常驻节点，renderMain 会反复调用，别重复挂监听
+  main._dropBound = true;
+  let depth = 0;
+  const end = () => { depth = 0; main.classList.remove('lib-drop'); };
+  main.addEventListener('dragenter', (e) => {
+    if (!hasDroppedFiles(e)) return;
+    e.preventDefault();
+    depth += 1;
+    main.classList.add('lib-drop');
+  });
+  main.addEventListener('dragover', (e) => {
+    if (!hasDroppedFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  });
+  main.addEventListener('dragleave', () => {
+    depth -= 1;
+    if (depth <= 0) end();
+  });
+  main.addEventListener('drop', async (e) => {
+    if (!hasDroppedFiles(e)) return;
+    e.preventDefault();
+    end();
+    const files = Array.from(e.dataTransfer.files || []);
+    if (!files.length) return;
+    if (!current.dir) return toast('请先选一个技术栈', 'err');
+    const inEditor = !!e.target.closest('.toastui-editor-contents');
+    await uploadFiles(root, files, current.dir, { insertIntoEditor: inEditor });
+  });
 }
 
 function readAsBase64(file) {

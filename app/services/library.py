@@ -39,15 +39,26 @@ def _root() -> Path:
     return _resolved_root(str(config.library_dir()))
 
 
+_WIN_RESERVED = {"con", "prn", "aux", "nul",
+                 *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
+
+
 def _safe(name: str, limit: int = 48) -> str:
     cleaned = _BAD_CHARS.sub("-", str(name or "").strip())
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
-    return (cleaned or "未命名")[:limit]
+    if not cleaned:
+        cleaned = "未命名"
+    # CON / NUL 这类 Windows 保留名在系统里是设备：exists() 会误报「已存在」，加下划线避开
+    if cleaned.split(".")[0].lower() in _WIN_RESERVED:
+        cleaned = f"_{cleaned}"
+    return cleaned[:limit]
 
 
 def _safe_file_name(name: str, limit: int = 48) -> str:
     """清洗文件名但保住后缀：不能把长名字截断成没有 .md 的样子。"""
     raw = str(name or "").strip()
+    if not raw:
+        raise ValueError("文件名不能为空")
     stem, ext = os.path.splitext(raw)
     if not ext:
         return _safe(raw, limit)
@@ -207,7 +218,7 @@ def create_tech_file(tech_id: int, name: str) -> dict:
     if target.exists():
         raise FileExistsError(f"「{name}」已经存在")
     folder.mkdir(parents=True, exist_ok=True)
-    target.write_text(f"# {target.stem}\n\n", encoding="utf-8")
+    target.write_text(f"# {target.stem}\n\n", encoding="utf-8", newline="\n")
     return {"path": _rel(target), "name": name, "dir": _rel(folder)}
 
 
@@ -328,7 +339,8 @@ def _decode_text(path: Path) -> str:
     raw = path.read_bytes()
     for enc in ("utf-8-sig", "gb18030"):
         try:
-            return raw.decode(enc)
+            # 统一换行：Windows 记事本写出的 CRLF 进来就归一，避免保存一次多一层 \r
+            return raw.decode(enc).replace("\r\n", "\n").replace("\r", "\n")
         except UnicodeDecodeError:
             continue
     raise ValueError("文件不是 UTF-8 / GBK 文本编码，无法预览")
@@ -444,9 +456,11 @@ def save(rel: str, content: str) -> dict:
         raise ValueError("只支持 .md 文件")
     path.parent.mkdir(parents=True, exist_ok=True)
     # 原子写：先写临时文件再替换，写到一半崩溃也不会把原文档截断
+    content = content.replace("\r\n", "\n").replace("\r", "\n")
     tmp = path.with_name(f".{path.name}.tmp")
     try:
-        tmp.write_text(content, encoding="utf-8")
+        # 显式 newline="\n"：Windows 默认会把 \n 翻成 \r\n，读回来就与编辑器内容不一致
+        tmp.write_text(content, encoding="utf-8", newline="\n")
         os.replace(tmp, path)
     finally:
         if tmp.exists():
@@ -486,7 +500,15 @@ def save_upload(rel_dir: str, filename: str, data_b64: str) -> dict:
         raise ValueError("请先选一个技术栈")
     folder = _resolve(rel_dir)
     if not folder.is_dir():
-        raise ValueError("技术栈目录不存在")
+        # 新建技术栈时目录还没建：只要它确实是某个技术栈的目录，就现场建出来
+        norm = (rel_dir or "").replace("\\", "/").strip("/")
+        known = {tech_dir_of(r) for r in _tech_rows()}
+        if norm not in known:
+            raise ValueError("技术栈目录不存在")
+        folder.mkdir(parents=True, exist_ok=True)
+    filename = str(filename or "").strip()
+    if not filename:
+        raise ValueError("文件名不能为空")
     safe = _safe(Path(filename).stem, 60) + Path(filename).suffix.lower()
     suffix = Path(safe).suffix.lower()
     if suffix not in UPLOAD_EXTS:

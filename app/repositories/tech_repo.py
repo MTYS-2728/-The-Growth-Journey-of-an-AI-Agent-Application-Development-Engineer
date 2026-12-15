@@ -14,7 +14,8 @@ def get(tech_id: int):
 
 
 def get_by_name(name: str):
-    rows = query("SELECT * FROM tech WHERE name = ?", (name,))
+    # Windows 目录不区分大小写：Vue3 与 vue3 会落到同一个文件夹，重名检测必须也不区分
+    rows = query("SELECT * FROM tech WHERE name = ? COLLATE NOCASE", (name,))
     return rows[0] if rows else None
 
 
