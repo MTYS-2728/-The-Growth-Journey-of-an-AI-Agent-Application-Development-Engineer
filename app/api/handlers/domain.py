@@ -49,6 +49,21 @@ def update_item(ctx: Ctx) -> dict:
     return {"code": code, "name": name or dom["name"]}
 
 
+def reorder(ctx: Ctx) -> dict:
+    """调整领域顺序：传领域 code 的新顺序。"""
+    raw = ctx.b("codes")
+    if not isinstance(raw, list) or not raw:
+        raise ApiError("codes 必须是非空数组")
+    codes = [str(x) for x in raw]
+    if len(set(codes)) != len(codes):
+        raise ApiError("codes 不能重复")
+    known = {d["code"] for d in domain_repo.list_all()}
+    if not set(codes).issubset(known):
+        raise ApiError("包含不存在的领域")
+    domain_repo.reorder(codes)
+    return {"count": len(codes)}
+
+
 def create_item(ctx: Ctx) -> dict:
     name = (ctx.b("name") or "").strip()
     if not name:

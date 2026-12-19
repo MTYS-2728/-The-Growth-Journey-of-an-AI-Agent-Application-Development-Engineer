@@ -288,7 +288,6 @@ CALIBRATE_SCHEMA = """{
 }"""
 
 MODE_SYSTEM = {
-    "point": SYSTEM_POINT,          # 单点验证：能不能脱稿做出来
     "tech": SYSTEM_TECH,            # 整栈交付力：从零到上线会不会卡死
     "domain": SYSTEM_TECH,          # 领域评估复用整栈口径
     "overall": SYSTEM_OVERALL,      # 整体胜任度：能不能投、投哪、能不能活
@@ -305,72 +304,50 @@ def _kb_block(kb_text: str) -> str:
     return f"\n【候选人自己整理的市场要求参考】\n{kb_text.strip()[:6000]}\n"
 
 
-def point_user(ctx: dict) -> str:
-    return f"""请评估候选人对**单个知识点**的掌握程度是否达到岗位要求。
-{_kb_block(ctx.get('kb', ''))}
-【知识点信息】
-- 所属技术栈：{ctx['tech_name']}（领域：{ctx['domain_label']}）
-- 知识点：{ctx['title']}
-- 概要：{ctx.get('detail') or '（无）'}
-- 岗位重要度：{ctx['importance_label']}
-- 学习难度：{ctx['difficulty']} / 5
-- 候选人自评状态：{ctx['status_label']}
-
-【候选人自述的真实掌握情况】
-{ctx.get('note') or '（未填写，请按「状态=已掌握但无细节」从严评估）'}
-
-评估要点：
-1. 对照岗位要求判断这个知识点是「必须精通」「会用即可」还是「了解即可」，再据此给分。
-2. 重点看候选人自述中是否体现出：原理理解、动手做过、遇到过坑并解决、能讲清取舍。
-3. 若自述明显不足（只有一句「会了」），分数不应超过 65。
-4. 只输出下面结构的 JSON：
-{SCORE_SCHEMA}"""
-
-
 def domain_user(ctx: dict) -> str:
-    lines = [f"- [{p['status_label']}] {p['title']}（{p['importance_label']}／难度{p['difficulty']}）"
-             for p in ctx["points"]]
+    lines = [f"- [{t['status_label']}] {t['name']}（{t['importance_label']}／难度{t['difficulty']}）"
+             for t in ctx["techs"]]
     return f"""请评估候选人对**整个技术领域**的掌握程度是否达到岗位要求。
 {_kb_block(ctx.get('kb', ''))}
 【领域】{ctx['domain_label']}
-【该领域知识点清单与候选人状态】（共 {len(ctx['points'])} 条）
+【该领域下的技术栈与候选人状态】（共 {len(ctx['techs'])} 个）
 {chr(10).join(lines)}
 
 【候选人补充说明】
 {ctx.get('note') or '（未填写）'}
 
 评估要点：
-1. 先判断这个领域的知识点覆盖是否完整——候选人清单里是否缺少岗位必需项（可以指出）。
-2. 已掌握比例只是参考，重点判断「已掌握的那部分是否真的够用」，不要简单按比例给分。
+1. 先判断这个领域的技术栈覆盖是否完整——候选人清单里是否缺少岗位必需项（可以指出）。
+2. 状态只是参考，重点判断「已掌握的那部分是否真的够用」，不要简单按比例给分。
 3. 指出这个领域最可能被面试深挖的 2-3 个点。
 4. 只输出下面结构的 JSON：
 {SCORE_SCHEMA}"""
 
 
 def overall_user(ctx: dict) -> str:
-    tech_lines = [f"- {t['name']}（{t['domain_label']}）：{t['score']} 分，{t['done']}/{t['total']} 已掌握"
+    tech_lines = [f"- [{t['status_label'] if 'status_label' in t else ('已掌握' if t['status'] >= 2 else ('学习中' if t['status'] == 1 else '未开始'))}] {t['name']}（{t['domain_label']}）：{t['score']} 分"
                   for t in ctx["techs"]]
     gap_lines = [f"- [{g['tech_name']}] {g['title']}（{g['importance_label']}）"
                  for g in ctx["gaps"]]
     return f"""请从**岗位整体胜任度**角度评估这位候选人。
 {_kb_block(ctx.get('kb', ''))}
-【总体统计】共 {ctx['counts']['total']} 个知识点：已掌握 {ctx['counts']['done']}，学习中 {ctx['counts']['doing']}，未开始 {ctx['counts']['todo']}
-【系统内加权得分】{ctx['overall']}（这是按知识点重要度/难度算的，仅供参考，不要直接照搬）
+【总体统计】共 {ctx['counts']['total']} 个技术栈：已掌握 {ctx['counts']['done']}，学习中 {ctx['counts']['doing']}，未开始 {ctx['counts']['todo']}
+【系统内加权得分】{ctx['overall']}（这是按技术栈重要度/难度算的，仅供参考，不要直接照搬）
 
 【各领域情况】
 {chr(10).join(f"- {d['label']}：{d['score']} 分，{d['done']}/{d['total']} 已掌握" for d in ctx['domains'])}
 
-【各技术栈完成度】
+【各技术栈状态】
 {chr(10).join(tech_lines)}
 
-【尚未掌握的核心知识点（按重要度排列，最多 40 条）】
+【尚未掌握的核心技术栈（按重要度排列，最多 40 条）】
 {chr(10).join(gap_lines) or '（无）'}
 
 【候选人补充说明】
 {ctx.get('note') or '（未填写）'}
 
 评估要点：
-1. 只看「现在能不能胜任 AI Agent 应用开发岗位」，**不要**因为还有很多知识点没学就压低分数。
+1. 只看「现在能不能胜任 AI Agent 应用开发岗位」，**不要**因为还有很多技术栈没学就压低分数。
 2. 判断结构性问题：哪些能力域是短板，会不会成为面试或入职后的硬伤。
 3. 给出未来 2-4 周最该补的三件事，按投入产出排序。
 4. 只输出下面结构的 JSON：
@@ -378,20 +355,21 @@ def overall_user(ctx: dict) -> str:
 
 
 def tech_user(ctx: dict) -> str:
-    lines = [f"- [{p['status_label']}] {p['title']}（{p['importance_label']}／难度{p['difficulty']}）"
-             for p in ctx["points"]]
+    files = "、".join(ctx.get("files") or []) or "（这个技术栈下还没有资料文件）"
     return f"""请评估候选人对**某个技术栈**的掌握程度是否达到岗位要求。
 {_kb_block(ctx.get('kb', ''))}
 【技术栈】{ctx['tech_name']}（所属领域：{ctx['domain_label']}）
-【该技术栈下的知识点与候选人状态】（共 {len(ctx['points'])} 条）
-{chr(10).join(lines)}
+【简介】{ctx.get('intro') or '（未填写）'}
+【候选人自评状态】{ctx.get('status_label') or '未开始'}
+【岗位重要度】{ctx.get('importance_label') or '常用'}，难度 {ctx.get('difficulty')} / 5
+【资料库里的文件】{files}
 
 【候选人补充说明】
 {ctx.get('note') or '（未填写）'}
 
 评估要点：
 1. 这个技术栈在岗位里是主武器还是辅助工具，先定性再定量。
-2. 已掌握比例只是参考，重点判断「会的这部分够不够用」，不要按比例折算分数。
+2. 自评状态只是参考，重点判断「自述与资料能否证明他真的会用」，不要按状态直接折算分数。
 3. 指出这个技术栈面试最可能深挖的 2-3 个点。
 4. 只输出下面结构的 JSON：
 {SCORE_SCHEMA}"""
@@ -482,7 +460,6 @@ def resume_user(ctx: dict) -> str:
 
 
 USER_BUILDERS = {
-    "point": point_user,
     "tech": tech_user,
     "domain": domain_user,
     "hobby": hobby_user,

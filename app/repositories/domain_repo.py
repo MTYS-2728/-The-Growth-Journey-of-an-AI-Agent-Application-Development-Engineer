@@ -58,3 +58,12 @@ def update(code: str, name: str | None = None, color: str | None = None,
         return
     params.append(code)
     execute(f"UPDATE domain SET {', '.join(sets)} WHERE code=?", tuple(params))
+
+
+def reorder(codes: list[str]) -> None:
+    """按给定 code 顺序重写领域的 sort_order（首页/技术栈页的领域卡片顺序）。"""
+    from app.db.connection import tx
+
+    with tx() as conn:
+        for order, code in enumerate(codes, start=1):
+            conn.execute("UPDATE domain SET sort_order = ? WHERE code = ?", (order, code))

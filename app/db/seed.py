@@ -389,10 +389,14 @@ def _seed_settings() -> None:
 
 
 def ensure_seed() -> dict:
-    """首次运行灌入清单；已有技术栈则只补设置项。"""
+    """首次运行灌入内置技术栈清单；之后用户删光了也不该自动复活。"""
     _seed_settings()
     existing = query_one("SELECT COUNT(*) AS c FROM tech")
-    if existing and existing["c"] > 0:
+    seeded = query_one("SELECT value FROM settings WHERE key = 'seeded'")
+    if (existing and existing["c"] > 0) or seeded:
+        if not seeded:
+            with tx() as conn:
+                conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES ('seeded', '1')")
         return {"techs": 0, "points": 0, "skipped": True}
 
     from app.config import DOMAIN_COLOR
@@ -404,23 +408,14 @@ def ensure_seed() -> dict:
         for order, (name, domain, importance, difficulty, points) in enumerate(TECHS, start=1):
             is_extra = name.startswith("+")
             clean_name = name[2:] if is_extra else name
-            cur = conn.execute(
-                "INSERT INTO tech(name, domain, color, source, sort_order)"
-                " VALUES (?,?,?,?,?)",
+            conn.execute(
+                "INSERT INTO tech(name, domain, color, source, sort_order,"
+                " status, importance, difficulty, updated_at)"
+                " VALUES (?,?,?,?,?,0,?,?,?)",
                 (clean_name, domain, DOMAIN_COLOR.get(domain, "#6C8CFF"),
-                 "extra" if is_extra else "builtin", order),
+                 "extra" if is_extra else "builtin", order, importance, difficulty, now),
             )
-            tech_id = cur.lastrowid
             stats["techs"] += 1
-            for pidx, item in enumerate(points, start=1):
-                title, detail = item if isinstance(item, tuple) else (item, "")
-                conn.execute(
-                    "INSERT INTO point(code, tech_id, title, detail, status, importance,"
-                    " difficulty, source, archived, created_at, updated_at)"
-                    " VALUES (?,?,?,?,0,?,?,?,0,?,?)",
-                    (f"T{order:02d}-{pidx:02d}", tech_id, title, detail, importance,
-                     difficulty, "extra" if is_extra else "outline", now, now),
-                )
-                stats["points"] += 1
+        conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES ('seeded', '1')")
 
     return stats

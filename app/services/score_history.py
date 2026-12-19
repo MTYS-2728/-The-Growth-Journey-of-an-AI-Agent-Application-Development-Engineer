@@ -28,18 +28,25 @@ def _read_settings(conn) -> dict:
 
 
 def _compute(conn, settings: dict) -> dict:
-    """从任意一份 SQLite 库（当前库或历史备份）算出当时的整体分。"""
-    rows = [dict(r) for r in conn.execute(
-        "SELECT p.id, p.tech_id, p.status, p.difficulty, p.importance,"
-        " t.name AS tech_name, t.domain AS domain"
-        " FROM point p JOIN tech t ON t.id = p.tech_id"
-        " WHERE p.archived = 0")]
-    techs = [dict(r) for r in conn.execute(
-        "SELECT id, name, domain, color, source, sort_order FROM tech")]
+    """从任意一份 SQLite 库（当前库或历史备份）算出当时的整体分。
+
+    v4.0 起技术栈就是最细粒度；更早的备份没有 tech.status，按旧的知识点口径还原。
+    """
+    techs = [dict(r) for r in conn.execute("SELECT * FROM tech")]
     domains = [dict(r) for r in conn.execute(
         "SELECT code, name, color, source, sort_order FROM domain")]
-    result = scoring.compute(rows, techs, domains, settings)
-    counts = scoring.progress_of([int(r["status"]) for r in rows])
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(tech)")}
+    if "status" in cols:
+        result = scoring.compute(techs, domains, settings)
+        counts = scoring.progress_of([int(t.get("status") or 0) for t in techs])
+    else:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT p.id, p.tech_id, p.status, p.difficulty, p.importance,"
+            " t.name AS tech_name, t.domain AS domain"
+            " FROM point p JOIN tech t ON t.id = p.tech_id"
+            " WHERE p.archived = 0")]
+        result = scoring.compute_from_points(rows, techs, domains, settings)
+        counts = scoring.progress_of([int(r["status"]) for r in rows])
     return {
         "overall": result["overall"],
         "level_code": result["level"]["code"],

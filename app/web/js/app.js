@@ -6,7 +6,6 @@ import { registerNav } from './nav.js';
 import { close } from './ui.js';
 
 import * as dashboardView from './views/dashboard.js';
-import * as pointsView from './views/points.js';
 import * as techsView from './views/techs.js';
 import * as aiView from './views/ai.js';
 import * as libraryView from './views/library.js';
@@ -17,7 +16,6 @@ import * as settingsView from './views/settings.js';
 
 const VIEWS = {
   dashboard: dashboardView,
-  points: pointsView,
   techs: techsView,
   ai: aiView,
   library: libraryView,
@@ -102,7 +100,7 @@ async function boot() {
 
   const counts = store.meta?.counts || {};
   $('#topbar-actions').innerHTML = `
-    <span class="badge gray lg">${counts.techs || 0} 个技术栈 · ${counts.points || 0} 个知识点</span>`;
+    <span class="badge gray lg">${counts.techs || 0} 个技术栈 · ${counts.done || 0} 个已掌握</span>`;
 
   const initial = (location.hash || '').replace('#', '');
   await navigate(VIEWS[initial] ? initial : 'dashboard');

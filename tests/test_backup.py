@@ -80,7 +80,7 @@ def test_snapshot_contains_wal_data(tmp_path):
     target = tmp_path / "snapshot.db"
     assert backup._snapshot(target) is True
     conn = sqlite3.connect(str(target))
-    count = conn.execute("SELECT COUNT(*) FROM point").fetchone()[0]
+    count = conn.execute("SELECT COUNT(*) FROM tech").fetchone()[0]
     conn.close()
     assert count > 0
     assert backup._db_has_content() is True

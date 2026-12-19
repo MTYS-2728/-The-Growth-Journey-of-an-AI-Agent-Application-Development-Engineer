@@ -14,8 +14,9 @@ def test_project_page_is_split_layout():
     assert "proj-split" in js
     assert "projectCard" not in js, "旧的卡片堆叠已移除"
     assert "function projectRow" in js and "function projectDetail" in js
-    # 亮点全文直接摊开，不用点编辑才看得到
-    assert "p.highlights" in js and "pd-rich" in js
+    # 亮点直接在详情里编辑（v4.0 起不再只读展示）
+    assert 'id="pd-highlights"' in js
+    assert "pd-editor" in js
 
 
 def test_project_detail_shows_all_fields():

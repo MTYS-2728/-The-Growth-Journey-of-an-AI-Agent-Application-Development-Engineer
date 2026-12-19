@@ -61,8 +61,10 @@ function projectDetail(p) {
       ${p.link ? `<a href="${esc(p.link)}" target="_blank" rel="noopener">仓库 / 演示链接 ↗</a>` : ''}
     </div>
     <div class="pd-section">
-      <h4>项目亮点与难点</h4>
-      <div class="pd-rich">${p.highlights ? esc(p.highlights) : '<span class="muted">还没写亮点。点「编辑」把架构、评分体系、踩过的坑写进去，面试时直接用。</span>'}</div>
+      <h4>项目亮点与难点 <span class="tiny muted">· 在这直接编辑，点到别处自动保存 · AI 评估会读这段</span></h4>
+      <textarea class="textarea pd-editor" id="pd-highlights" data-pid="${p.id}" rows="12"
+        placeholder="写架构、评分体系、踩过的坑、你做的取舍……面试时直接照着讲">${esc(p.highlights || '')}</textarea>
+      <div class="pd-save-hint" id="pd-save-hint"></div>
     </div>
     ${missing ? `<div class="proj-hint">项目说明还缺：${esc((p.doc.empty || []).join('、'))}，补齐后 AI 评估会准很多</div>` : ''}
   </div>
@@ -112,9 +114,9 @@ async function createProject() {
     title: '新建项目',
     submitText: '创建项目',
     fields: [
-      { key: 'name', label: '项目名称 *', placeholder: '例如：企业知识库问答机器人' },
-      { key: 'intro', label: '一句话介绍', placeholder: '它解决了什么问题' },
-      { key: 'role', label: '我的角色', placeholder: '例如：独立开发 / 后端负责人' },
+      { key: 'name', label: '项目名称 *', type: 'textarea', rows: 1, placeholder: '例如：企业知识库问答机器人' },
+      { key: 'intro', label: '一句话介绍', type: 'textarea', rows: 2, placeholder: '它解决了什么问题' },
+      { key: 'role', label: '我的角色', type: 'textarea', rows: 2, placeholder: '例如：独立开发 / 后端负责人' },
       { key: 'status', label: '当前状态', type: 'select', value: 1,
         options: STATUS.map((s) => ({ value: s.value, label: s.label })) },
       { key: 'tech_ids', label: '关联技术栈', type: 'multi', options: techOptions(), value: [] },
@@ -135,20 +137,19 @@ async function editProject(p) {
     title: `编辑项目：${p.name}`,
     submitText: '保存',
     fields: [
-      { key: 'name', label: '项目名称', value: p.name },
-      { key: 'intro', label: '一句话介绍', value: p.intro },
-      { key: 'role', label: '我的角色', value: p.role },
+      { key: 'name', label: '项目名称', type: 'textarea', rows: 1, value: p.name },
+      { key: 'intro', label: '一句话介绍', type: 'textarea', rows: 2, value: p.intro },
+      { key: 'role', label: '我的角色', type: 'textarea', rows: 2, value: p.role },
       { key: 'status', label: '当前状态', type: 'select', value: p.status,
         options: STATUS.map((s) => ({ value: s.value, label: s.label })) },
       { key: 'tech_ids', label: '关联技术栈', type: 'multi', options: techOptions(), value: p.tech_ids },
       { key: 'link', label: '仓库 / 演示链接', value: p.link },
-      { key: 'highlights', label: '亮点与难点（AI 评估会读这段）', type: 'textarea', value: p.highlights },
     ],
   });
   if (!out) return;
   const res = await api.put(`/api/projects/${p.id}`, out);
   if (!res.ok) return toast(res.error.message, 'err');
-  toast('已保存', 'ok');
+  toast('已保存（亮点与难点在右侧直接改）', 'ok');
   await load();
 }
 
@@ -262,6 +263,36 @@ async function move(p, dir) {
 
 function bind(root) {
   root.querySelector('#btn-new-project').onclick = () => createProject();
+
+  const detailBox = root.querySelector('#proj-detail');
+  detailBox.addEventListener('input', (e) => {
+    const ta = e.target.closest('#pd-highlights');
+    if (!ta) return;
+    const hint = detailBox.querySelector('#pd-save-hint');
+    if (hint) hint.textContent = '未保存…';
+  });
+  detailBox.addEventListener('focusout', async (e) => {
+    const ta = e.target.closest('#pd-highlights');
+    if (!ta) return;
+    const pid = Number(ta.dataset.pid);
+    const project = projects.find((x) => x.id === pid);
+    if (!project) return;
+    const value = ta.value;
+    if (value === (project.highlights || '')) {
+      const hint = detailBox.querySelector('#pd-save-hint');
+      if (hint) hint.textContent = '';
+      return;
+    }
+    const res = await api.put(`/api/projects/${pid}`, { highlights: value });
+    const hint = detailBox.querySelector('#pd-save-hint');
+    if (!res.ok) {
+      if (hint) hint.textContent = `保存失败：${res.error.message}`;
+      return toast(res.error.message, 'err');
+    }
+    project.highlights = value;
+    if (hint) hint.textContent = '已保存 ✓';
+    toast('亮点与难点已保存', 'ok');
+  });
 
   root.querySelector('#proj-side').onclick = (e) => {
     const row = e.target.closest('.proj-row');

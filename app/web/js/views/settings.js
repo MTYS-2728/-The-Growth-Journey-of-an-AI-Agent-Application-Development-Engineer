@@ -11,7 +11,7 @@ export const subtitle = '三个参数决定分数怎么算，改完立刻生效'
 const SLIDERS = [
   {
     key: 'partial_credit', name: '「学习中」折算分数',
-    desc: '还没完全掌握的知识点算多少分', min: 0, max: 90, step: 5, unit: ' 分',
+    desc: '还没完全掌握的技术栈算多少分', min: 0, max: 90, step: 5, unit: ' 分',
   },
   {
     key: 'importance_factor', name: '重要度权重',
@@ -19,7 +19,7 @@ const SLIDERS = [
   },
   {
     key: 'difficulty_factor', name: '难度权重',
-    desc: '调大后难知识点占更大比重', min: 0.5, max: 1.5, step: 0.1, unit: '×',
+    desc: '调大后难的技术栈占更大比重', min: 0.5, max: 1.5, step: 0.1, unit: '×',
   },
 ];
 
@@ -96,7 +96,7 @@ async function importJson(root) {
       {
         key: 'mode', label: '导入方式', type: 'select', value: 'merge',
         options: [
-          { value: 'merge', label: '合并：同名技术栈/知识点更新，其余保留' },
+          { value: 'merge', label: '合并：同名技术栈更新，其余保留' },
           { value: 'replace', label: '覆盖：先清空自定义内容，再导入' },
         ],
       },
@@ -120,16 +120,15 @@ async function importJson(root) {
     } catch (err) {
       return toast('文件不是合法的 JSON', 'err');
     }
-    if (!payload || !Array.isArray(payload.points)) {
-      return toast('这不是本程序导出的文件（缺少 points）', 'err');
+    if (!payload || (!Array.isArray(payload.techs) && !Array.isArray(payload.points))) {
+      return toast('这不是本程序导出的文件（缺少技术栈数据）', 'err');
     }
 
     const counts = {
       domains: (payload.domains || []).length,
       techs: (payload.techs || []).length,
-      points: payload.points.length,
     };
-    const summary = `文件：${file.name}\n技术栈 ${counts.techs} 个 · 知识点 ${counts.points} 个 · 领域 ${counts.domains} 个`;
+    const summary = `文件：${file.name}\n技术栈 ${counts.techs} 个 · 领域 ${counts.domains} 个`;
     const modeLabel = choice.mode === 'replace' ? '覆盖导入（先清空自定义内容）' : '合并导入';
 
     const ok = choice.mode === 'replace'
@@ -137,7 +136,7 @@ async function importJson(root) {
           title: '确认覆盖导入？',
           message: `${summary}\n方式：${modeLabel}`,
           confirmText: '覆盖导入',
-          detail: '当前的自定义技术栈、知识点会被清空后重新写入。',
+          detail: '当前的自定义技术栈会被清空后重新写入，资料文件不受影响。',
         })
       : await confirmDialog({
           title: '确认导入？',
@@ -154,7 +153,7 @@ async function importJson(root) {
 
     const st = res.data.stats || {};
     const extra = res.data.snapshot ? `（导入前已自动备份：${res.data.snapshot}）` : '';
-    toast(`导入完成：技术栈 ${st.techs || 0} 个、知识点 ${st.points || 0} 个${extra}`, 'ok');
+    toast(`导入完成：技术栈 ${st.techs || 0} 个${extra}`, 'ok');
     await store.loadMeta();
     await store.loadDashboard();
     syncSidebar();
@@ -174,7 +173,7 @@ export async function render(root) {
         <div class="card-body" style="padding-top:8px">
           ${SLIDERS.map((s) => sliderRow(s, values[s.key])).join('')}
           <div class="row" style="margin-top:20px;justify-content:space-between">
-            <span class="tiny muted">知识点得分 = 完成情况折算，再按重要度 × 难度加权</span>
+            <span class="tiny muted">技术栈得分 = 状态折算，再按重要度 × 难度加权</span>
             <button class="btn" id="btn-reset">恢复默认</button>
           </div>
         </div>
@@ -225,7 +224,7 @@ export async function render(root) {
             <div class="data-row">
               <div>
                 <div class="label">全部标记为未开始</div>
-                <div class="desc">只清完成情况，不动知识点</div>
+                <div class="desc">只把学习状态归零，不动技术栈</div>
               </div>
               <button class="btn sm" id="btn-clear">清空</button>
             </div>
@@ -287,7 +286,7 @@ export async function render(root) {
   root.querySelector('#btn-clear').addEventListener('click', async () => {
     const ok = await confirmDanger({
       title: '全部标记为未开始？',
-      message: '所有知识点的完成情况会归零，得分回到 0。知识点本身不受影响。',
+      message: '所有技术栈的学习状态会归零，得分回到 0。技术栈本身不受影响。',
       confirmText: '清空完成情况',
     });
     if (!ok) return;
@@ -301,7 +300,7 @@ export async function render(root) {
   root.querySelector('#btn-factory').addEventListener('click', async () => {
     const ok = await confirmDanger({
       title: '恢复出厂设置？',
-      message: '会删除所有自定义领域、技术栈、知识点与 AI 记录，并重建内置清单。资料库文件保留。',
+      message: '会删除所有自定义领域、技术栈与 AI 记录，并重建内置清单。资料库文件保留。',
       confirmText: '恢复出厂',
       detail: '建议先点「备份」留一份快照。',
     });

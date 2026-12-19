@@ -30,10 +30,10 @@ function hero(d) {
       <div class="lvl">${esc(d.level.code)} · ${esc(d.level.title)}</div>
     </div>
     <div class="hero-main">
-      <h2>${c.done === 0 ? '从第一个知识点开始点亮' : '已完成 ' + c.done + ' 个知识点'}</h2>
-      <p>${d.next_point
-        ? `${d.next_point.status === 1 ? '继续学习' : '下一步可以学'}「${esc(d.next_point.title)}」。`
-        : (c.total ? '清单里的知识点已全部掌握。' : '添加第一个知识点，开始记录学习进度。')}</p>
+      <h2>${c.done === 0 ? '从第一个技术栈开始点亮' : '已掌握 ' + c.done + ' 个技术栈'}</h2>
+      <p>${d.next_tech
+        ? `${d.next_tech.status === 1 ? '继续学习' : '下一步可以学'}「${esc(d.next_tech.name)}」。`
+        : (c.total ? '清单里的技术栈已全部掌握。' : '添加第一个技术栈，开始记录学习进度。')}</p>
       <div class="hero-stats">
         <div><b>${c.done}</b><span>已掌握</span></div>
         <div><b>${c.doing}</b><span>学习中</span></div>
@@ -61,16 +61,16 @@ function domains(d) {
 }
 
 function focusCard(d) {
-  const p = d.next_point;
+  const t = d.next_tech;
   return `<div class="card">
     <div class="card-head"><h3>下一步学什么</h3></div>
     <div class="card-body stack-sm">
-      ${p ? `<strong>${esc(p.title)}</strong>
-        <div class="sub">${esc(p.tech_name)} · ${p.status === 1 ? '学习中' : '未开始'} · ${['', '了解', '常用', '核心'][p.importance] || '自定义'}知识点</div>
+      ${t ? `<strong>${esc(t.name)}</strong>
+        <div class="sub">${esc(t.domain_label)} · ${t.status === 1 ? '学习中' : '未开始'} · ${['', '了解', '常用', '核心'][t.importance] || '常用'} · 难度 ${t.difficulty}/5</div>
         <div class="row">
-          <button class="btn primary" data-open="point">查看知识点</button>
-          <button class="btn" data-open="tech">打开技术栈文件</button>
-        </div>` : `<div class="empty">${d.counts.total ? '所有知识点已掌握' : '清单里还没有知识点'}</div>`}
+          <button class="btn primary" data-open="tech">去看技术栈</button>
+          <button class="btn" data-open="library">打开技术栈资料</button>
+        </div>` : `<div class="empty">${d.counts.total ? '所有技术栈已掌握' : '清单里还没有技术栈'}</div>`}
     </div></div>`;
 }
 
@@ -196,10 +196,10 @@ function bindTodo(root) {
 }
 
 function recentCard(d) {
-  const items = d.recent.map((r) => `
+  const items = (d.recent || []).map((r) => `
     <div class="recent-item">
       <span class="dot" style="background:${esc(r.color)}"></span>
-      <span class="truncate grow">${esc(r.title)}</span>
+      <span class="truncate grow">${esc(r.name)}</span>
       <span class="badge ${r.status === 2 ? 'green' : 'amber'}">${r.status === 2 ? '已掌握' : '学习中'}</span>
       <span class="when">${relTime(r.updated_at)}</span>
     </div>`).join('');
@@ -208,7 +208,7 @@ function recentCard(d) {
   <div class="card">
     <div class="card-head"><h3>最近标记</h3><span class="sub">最近 6 条</span></div>
     <div class="card-body" style="padding-top:8px">
-      ${items || '<div class="empty" style="padding:30px 0"><div class="ico">☑</div>还没有标记过知识点</div>'}
+      ${items || '<div class="empty" style="padding:30px 0"><div class="ico">☑</div>还没有标记过技术栈</div>'}
     </div>
   </div>`;
 }
@@ -272,7 +272,7 @@ function progressCard() {
     </div>`;
   if (!items.length) {
     return `<div class="card">${head}<div class="trend-note">
-      从今天开始记录整体得分。每标记一个知识点、每过一天都会留下一个点，
+      从今天开始记录整体得分。每标记一个技术栈、每过一天都会留下一个点，
       用来看自己是真在进步，还是原地踏步。
     </div></div>`;
   }
@@ -281,10 +281,10 @@ function progressCard() {
     : delta > 0 ? 'var(--green)' : '#B23A55';
   const summary = items.length >= 2
     ? `从 ${esc(String(items[0].day).slice(5))} 到 ${esc(String(items[items.length - 1].day).slice(5))}：
-       已掌握 <b>${d.done_first} → ${d.done_last}</b> 个知识点（${d.done_delta >= 0 ? '+' : ''}${d.done_delta}），
+       已掌握 <b>${d.done_first} → ${d.done_last}</b> 个技术栈（${d.done_delta >= 0 ? '+' : ''}${d.done_delta}），
        整体得分 <b>${d.first} → ${d.last}</b>。
        ${items[0].source === 'backup' ? '起点由当时的自动备份还原，不是估算值。' : ''}`
-    : '刚记下第一个点，明天再标记几个知识点就能看到曲线了。';
+    : '刚记下第一个点，明天再标记几个技术栈就能看到曲线了。';
   return `<div class="card">
     ${head}
     <div class="trend-chart">${progressSvg(items)}</div>
@@ -320,9 +320,9 @@ export async function render(root) {
 
   root.querySelectorAll('[data-open]').forEach((el) => {
     el.onclick = () => {
-      const p = d.next_point;
-      if (el.dataset.open === 'point') go('points', { tech: p.tech_id, pointCode: p.code });
-      else go('library', { techId: p.tech_id });
+      const t = d.next_tech;
+      if (el.dataset.open === 'tech' || !t) go('techs');
+      else go('library', { techId: t.id });
     };
   });
 

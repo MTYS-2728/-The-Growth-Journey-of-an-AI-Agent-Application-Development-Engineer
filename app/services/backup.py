@@ -21,15 +21,14 @@ def export_payload() -> dict:
     conn = get_conn()
     domains = [dict(r) for r in conn.execute("SELECT * FROM domain ORDER BY sort_order")]
     techs = [dict(r) for r in conn.execute("SELECT * FROM tech ORDER BY sort_order")]
-    points = [dict(r) for r in conn.execute("SELECT * FROM point ORDER BY code")]
-    settings = {r["key"]: r["value"] for r in conn.execute("SELECT * FROM settings")}
+    settings = {r["key"]: r["value"] for r in conn.execute("SELECT * FROM settings")
+                if r["key"] != "seeded"}
     return {
         "app": config.APP_NAME,
         "version": config.DATA_VERSION,
         "exported_at": _iso(),
         "domains": domains,
         "techs": techs,
-        "points": points,
         "settings": settings,
     }
 
@@ -76,7 +75,7 @@ def _db_has_content() -> bool:
     if not config.db_path().exists():
         return False
     try:
-        row = get_conn().execute("SELECT COUNT(*) AS c FROM point").fetchone()
+        row = get_conn().execute("SELECT COUNT(*) AS c FROM tech").fetchone()
         return bool(row and row["c"] > 0)
     except Exception:  # noqa: BLE001
         return False
@@ -162,12 +161,16 @@ def export_file() -> dict:
 
 
 def import_payload(payload: dict, mode: str = "merge") -> dict:
-    if not isinstance(payload, dict) or "points" not in payload:
-        raise ValueError("文件缺少 points 字段，可能不是本程序的导出文件")
+    """导入导出文件。新版按技术栈（含 status/importance/difficulty）导入；
+    旧版只有知识点的文件仍可导入：知识点照常落库，并按旧知识点汇总出技术栈状态。
+    """
+    if not isinstance(payload, dict) or ("techs" not in payload and "points" not in payload):
+        raise ValueError("文件里没有技术栈数据，可能不是本程序的导出文件")
 
     stats = {"domains": 0, "techs": 0, "points": 0, "updated": 0}
+    legacy_techs: list[int] = []
     with tx() as conn:
-        imported_points = {p["code"] for p in payload["points"]}
+        imported_points = {p["code"] for p in payload.get("points", [])}
         imported_techs = {t["name"] for t in payload.get("techs", [])}
 
         # 先补领域，再挂技术栈，避免出现孤儿 domain code
@@ -209,21 +212,38 @@ def import_payload(payload: dict, mode: str = "merge") -> dict:
                 tech_ids[tech["name"]] = row["id"]
             else:
                 cur = conn.execute(
-                    "INSERT INTO tech(name, domain, color, source, sort_order)"
-                    " VALUES (?,?,?,?,?)",
+                    "INSERT INTO tech(name, domain, color, source, sort_order,"
+                    " status, importance, difficulty, updated_at)"
+                    " VALUES (?,?,?,?,?,?,?,?,?)",
                     (tech["name"], tech.get("domain", "ai_app"),
                      tech.get("color", "#6C8CFF"), tech.get("source", "custom"),
-                     tech.get("sort_order", 90)))
+                     tech.get("sort_order", 90),
+                     int(tech.get("status") or 0), int(tech.get("importance") or 2),
+                     int(tech.get("difficulty") or 3), tech.get("updated_at") or _iso()))
                 tech_ids[tech["name"]] = cur.lastrowid
                 stats["techs"] += 1
 
+            tid = tech_ids[tech["name"]]
             if "intro" in tech:
-                conn.execute("UPDATE tech SET intro = ? WHERE id = ?", (tech["intro"], tech_ids[tech["name"]]))
+                conn.execute("UPDATE tech SET intro = ? WHERE id = ?", (tech["intro"], tid))
             if row and mode == "replace":
                 conn.execute("UPDATE tech SET domain = ?, color = ?, sort_order = ? WHERE id = ?",
                              (tech.get("domain", "ai_app"), tech.get("color", "#6C8CFF"),
                               tech.get("sort_order", 90), row["id"]))
+            if "status" in tech:
+                # 新版导出：状态 / 重要度 / 难度直接落在技术栈上
+                conn.execute(
+                    "UPDATE tech SET status = ?, importance = ?, difficulty = ?,"
+                    " updated_at = CASE WHEN ? <> '' THEN ? ELSE updated_at END WHERE id = ?",
+                    (max(0, min(2, int(tech.get("status") or 0))),
+                     max(1, min(3, int(tech.get("importance") or 2))),
+                     max(1, min(5, int(tech.get("difficulty") or 3))),
+                     tech.get("updated_at") or "", tech.get("updated_at") or "", tid))
+                stats["updated"] += 1
+            else:
+                legacy_techs.append(tid)
 
+        # 旧版导出仍带知识点：仅落库作为存档，并据此汇总技术栈状态
         old_tech_name = {t["id"]: t["name"] for t in payload.get("techs", [])}
         for point in payload.get("points", []):
             tech_id = tech_ids.get(old_tech_name.get(point.get("tech_id")))
@@ -238,7 +258,6 @@ def import_payload(payload: dict, mode: str = "merge") -> dict:
                     (point["title"], point.get("detail", ""), point.get("status", 0),
                      point.get("importance", 2), point.get("difficulty", 3),
                      point.get("archived", 0), point.get("updated_at") or _iso(), tech_id, row["id"]))
-                stats["updated"] += 1
             else:
                 conn.execute(
                     "INSERT INTO point(code, tech_id, title, detail, status, importance,"
@@ -249,6 +268,17 @@ def import_payload(payload: dict, mode: str = "merge") -> dict:
                      point.get("difficulty", 3), point.get("source", "custom"),
                      point.get("archived", 0), point.get("created_at", _iso()), point.get("updated_at") or _iso()))
                 stats["points"] += 1
+
+        for tid in legacy_techs:
+            conn.execute(
+                "UPDATE tech SET status = COALESCE((SELECT CASE WHEN COUNT(*) > 0 AND"
+                " SUM(p.status = 2) = COUNT(*) THEN 2 WHEN SUM(p.status) > 0 THEN 1 ELSE 0 END"
+                " FROM point p WHERE p.tech_id = ? AND p.archived = 0), 0),"
+                " importance = COALESCE((SELECT CAST(ROUND(AVG(p.importance)) AS INTEGER)"
+                " FROM point p WHERE p.tech_id = ? AND p.archived = 0), 2),"
+                " difficulty = COALESCE((SELECT CAST(ROUND(AVG(p.difficulty)) AS INTEGER)"
+                " FROM point p WHERE p.tech_id = ? AND p.archived = 0), 3)"
+                " WHERE id = ?", (tid, tid, tid, tid))
 
         if mode == "replace":
             # 原位保留同名技术栈与同 code 知识点，项目和历史引用仍有效。
@@ -266,6 +296,8 @@ def import_payload(payload: dict, mode: str = "merge") -> dict:
                         conn.execute("UPDATE project SET tech_ids = ? WHERE id = ?", (",".join(kept), project["id"]))
 
         for key, value in (payload.get("settings") or {}).items():
+            if key == "seeded":
+                continue
             conn.execute(
                 "INSERT INTO settings(key, value) VALUES (?, ?)"
                 " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -291,19 +323,19 @@ def reset(mode: str = "progress") -> dict:
         ensure_seed()
     else:
         with tx() as conn:
-            conn.execute("UPDATE point SET status = 0, updated_at = ?", (_iso(),))
+            conn.execute("UPDATE tech SET status = 0")
     return {"mode": mode, "snapshot": snapshot}
 
 
 def stats() -> dict:
     conn = get_conn()
     tech = conn.execute("SELECT COUNT(*) AS c FROM tech").fetchone()["c"]
-    point = conn.execute("SELECT COUNT(*) AS c FROM point").fetchone()["c"]
-    done = conn.execute("SELECT COUNT(*) AS c FROM point WHERE status = 2").fetchone()["c"]
+    done = conn.execute("SELECT COUNT(*) AS c FROM tech WHERE status = 2").fetchone()["c"]
+    doing = conn.execute("SELECT COUNT(*) AS c FROM tech WHERE status = 1").fetchone()["c"]
     path = config.db_path()
     return {
         "techs": tech,
-        "points": point,
+        "doing": doing,
         "done": done,
         "db_path": str(path),
         "db_size": path.stat().st_size if path.exists() else 0,

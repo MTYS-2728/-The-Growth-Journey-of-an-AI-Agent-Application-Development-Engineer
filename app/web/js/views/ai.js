@@ -9,15 +9,13 @@ export const title = 'AI 评估';
 export const subtitle = '接入 DeepSeek，按岗位要求给你打分（60 分 = 胜任线）';
 
 const MODES = [
-  { key: 'point', name: '知识点', desc: '输入你实际掌握的程度' },
   { key: 'tech', name: '技术栈', desc: '看一整套技术到什么水平' },
   { key: 'project', name: '项目评估', desc: '项目含金量够不够' },
   { key: 'resume', name: '简历评估', desc: '简历与岗位匹配度' },
   { key: 'calibrate', name: '参数评定', desc: '给自定义项定难度' },
 ];
 
-let mode = 'point';
-let points = [];
+let mode = 'tech';
 let result = null;
 let history = [];
 let kbFiles = [];
@@ -40,40 +38,18 @@ function scoreWord(score) {
   return '稀缺水平';
 }
 
-function pointOptions() {
-  const byTech = new Map();
-  points.forEach((p) => {
-    if (!byTech.has(p.tech_name)) byTech.set(p.tech_name, []);
-    byTech.get(p.tech_name).push(p);
-  });
-  return [...byTech.entries()].map(([tech, list]) => `
-    <optgroup label="${esc(tech)}">
-      ${list.map((p) => `<option value="${p.id}">${esc(p.title)}</option>`).join('')}
-    </optgroup>`).join('');
+function techOptionsHtml(techs) {
+  return techs.map((t) => `<option value="${t.id}">${esc(t.name)}（${['未开始', '学习中', '已掌握'][t.status] || '未开始'}）</option>`).join('');
 }
 
 function formFields() {
-  if (mode === 'point') {
-    return `
-      <div class="field">
-        <label>选一个你已经掌握的知识点</label>
-        <select class="select" id="ai-point">${pointOptions()}</select>
-      </div>
-      <div class="field">
-        <label>你实际掌握到什么程度（越具体，评分越准）</label>
-        <textarea class="textarea" id="ai-note" rows="5"
-          placeholder="例：我写过带 conditional edge 的图，知道 checkpointer 要传 thread_id 才能续跑；但没在生产环境用过，也说不清 reducer 在并行节点下怎么合并。">${''}</textarea>
-      </div>`;
-  }
+  const domains = store.dashboard?.domains || [];
+  const techs = store.dashboard?.techs || [];
   if (mode === 'tech') {
-    const domains = store.dashboard?.domains || [];
-    const techs = store.dashboard?.techs || [];
     const grouped = domains.map((d) => {
       const items = techs.filter((t) => t.domain === d.key);
       if (!items.length) return '';
-      return `<optgroup label="${esc(d.label)}">
-        ${items.map((t) => `<option value="${t.id}">${esc(t.name)}（${t.done}/${t.total} 已掌握）</option>`).join('')}
-      </optgroup>`;
+      return `<optgroup label="${esc(d.label)}">${techOptionsHtml(items)}</optgroup>`;
     }).join('');
     return `
       <div class="field">
@@ -114,23 +90,14 @@ function formFields() {
       </div>
       <p class="tiny muted">会读取这个项目文件夹里的文本资料 + 上面这段说明，判断项目能不能撑过面试深挖。</p>`;
   }
-  const domains = store.dashboard?.domains || [];
+  // 参数评定：只评技术栈
   return `
-    <div class="grid-2" style="gap:14px">
-      <div class="field">
-        <label>类型</label>
-        <select class="select" id="ai-kind">
-          <option value="tech">技术栈</option>
-          <option value="point">知识点</option>
-        </select>
-      </div>
-      <div class="field">
-        <label>所属领域</label>
-        <select class="select" id="ai-kdomain">
-          <option value="">全部领域</option>
-          ${domains.map((d) => `<option value="${esc(d.key)}">${esc(d.label)}</option>`).join('')}
-        </select>
-      </div>
+    <div class="field">
+      <label>所属领域</label>
+      <select class="select" id="ai-kdomain">
+        <option value="">全部领域</option>
+        ${domains.map((d) => `<option value="${esc(d.key)}">${esc(d.label)}</option>`).join('')}
+      </select>
     </div>
     <div id="ai-scope"></div>
     <div class="field">
@@ -141,63 +108,21 @@ function formFields() {
 }
 
 function scopeHtml() {
-  const kind = document.querySelector('#ai-kind')?.value || 'tech';
   const domain = document.querySelector('#ai-kdomain')?.value || '';
   const techs = (store.dashboard?.techs || []).filter((t) => !domain || t.domain === domain);
-
-  if (kind === 'tech') {
-    if (!techs.length) return '<p class="tiny muted">这个领域下还没有技术栈</p>';
-    return `<div class="field">
-      <label>技术栈</label>
-      <select class="select" id="ai-tech">
-        ${techs.map((t) => `<option value="${t.id}">${esc(t.name)}（${t.done}/${t.total}）</option>`).join('')}
-      </select>
-    </div>`;
-  }
-
-  const techIds = new Set(techs.map((t) => t.id));
-  const inScope = points.filter((p) => techIds.has(p.tech_id));
-  if (!inScope.length) return '<p class="tiny muted">这个领域下还没有知识点</p>';
-  const techOf = new Map(techs.map((t) => [t.id, t]));
-  const groupMap = new Map();
-  inScope.forEach((p) => {
-    if (!groupMap.has(p.tech_id)) groupMap.set(p.tech_id, []);
-    groupMap.get(p.tech_id).push(p);
-  });
-  return `<div class="grid-2" style="gap:14px">
-    <div class="field">
-      <label>技术栈</label>
-      <select class="select" id="ai-ktech">
-        ${[...groupMap.keys()].map((id) => `<option value="${id}">${esc(techOf.get(id).name)}</option>`).join('')}
-      </select>
-    </div>
-    <div class="field">
-      <label>知识点</label>
-      <select class="select" id="ai-kpoint"></select>
-    </div>
+  if (!techs.length) return '<p class="tiny muted">这个领域下还没有技术栈</p>';
+  return `<div class="field">
+    <label>技术栈</label>
+    <select class="select" id="ai-tech">${techOptionsHtml(techs)}</select>
   </div>`;
-}
-
-function fillPoints() {
-  const techId = Number(document.querySelector('#ai-ktech')?.value || 0);
-  const box = document.querySelector('#ai-kpoint');
-  if (!box) return;
-  const list = points.filter((p) => p.tech_id === techId);
-  box.innerHTML = list.map((p) => `<option value="${p.id}">${esc(p.title)}</option>`).join('')
-    || '<option value="">（没有知识点）</option>';
 }
 
 function bindCalibrate(root) {
   const form = root.querySelector('#ai-form');
   const scope = form.querySelector('#ai-scope');
   if (!scope) return;
-  const refresh = () => {
-    scope.innerHTML = scopeHtml();
-    fillPoints();
-    scope.querySelector('#ai-ktech')?.addEventListener('change', fillPoints);
-  };
+  const refresh = () => { scope.innerHTML = scopeHtml(); };
   refresh();
-  form.querySelector('#ai-kind')?.addEventListener('change', refresh);
   form.querySelector('#ai-kdomain')?.addEventListener('change', refresh);
 }
 
@@ -214,7 +139,7 @@ function renderResult(data) {
   const gaps = (r.gaps || []).slice(0, 8);
   const strengths = (r.strengths || []).slice(0, 6);
   const evidence = r.learning_evidence || [];
-  const link = (e) => `<button class="btn sm" data-evidence="${esc(e.code)}">${esc(e.tech)} · ${esc(e.title)}（${esc(e.status)}）</button>`;
+  const link = (e) => `<button class="btn sm" data-evidence="${esc(e.code)}">${esc(e.tech)}（${esc(e.status)}）</button>`;
   const suggestions = (r.suggestions || []).slice(0, 8);
   const questions = (r.interview_questions || []).slice(0, 6);
 
@@ -289,7 +214,7 @@ function renderCalibrate(data) {
     </div>
     <div class="ai-sec"><h4>判断依据</h4>
       <p class="detail-text" style="font-size:14.5px;line-height:1.8;color:var(--text-2)">${esc(r.reason || '')}</p></div>
-    ${(r.sub_points || []).length ? `<div class="ai-sec"><h4>值得拆开的子知识点</h4>
+    ${(r.sub_points || []).length ? `<div class="ai-sec"><h4>值得进一步学习的细项</h4>
       <ul>${r.sub_points.map((s) => `<li>${esc(s)}</li>`).join('')}</ul></div>` : ''}
     ${(r.interview_focus || []).length ? `<div class="ai-sec"><h4>面试会怎么考</h4>
       <ul>${r.interview_focus.map((s) => `<li>${esc(s)}</li>`).join('')}</ul></div>` : ''}
@@ -309,16 +234,42 @@ function renderHistory() {
     </div>`).join('');
 }
 
+const KB_LEVELS = [
+  { no: '01', title: '岗位能力基准', hint: '岗位要什么能力' },
+  { no: '02', title: '评分锚点与维度', hint: '分数怎么定' },
+  { no: '03', title: '技术栈定位分级', hint: '每项在岗位里的分量' },
+  { no: '04', title: '高频扣分点', hint: '面试常见的坑' },
+  { no: '05', title: '面试考察要点', hint: '会被深挖的点' },
+];
+
 function renderKb() {
   if (!kbFiles.length) return '<div class="tiny muted">知识库为空</div>';
-  return kbFiles.map((f) => `
-    <div class="data-row">
-      <div>
-        <div class="label">${esc(f.name)}</div>
-        <div class="desc">${(f.size / 1024).toFixed(1)} KB · ${esc(f.mtime)}</div>
+  const byNo = new Map();
+  kbFiles.forEach((f) => {
+    const no = (f.name.match(/^(\d{2})/) || [])[1] || '其他';
+    if (!byNo.has(no)) byNo.set(no, []);
+    byNo.get(no).push(f);
+  });
+  const ordered = [...KB_LEVELS.map((l) => l.no), ...byNo.keys()].filter((v, i, a) => a.indexOf(v) === i && byNo.has(v));
+  return `<div class="kb-tree">${ordered.map((no) => {
+    const meta = KB_LEVELS.find((l) => l.no === no) || { title: '其他', hint: '' };
+    const files = byNo.get(no) || [];
+    return `<div class="kb-group">
+      <div class="kb-group-head">
+        <span class="kb-no">${esc(no)}</span>
+        <span class="kb-title">${esc(meta.title)}</span>
+        <span class="kb-hint">${esc(meta.hint)}</span>
       </div>
-      <button class="btn sm" data-kb="${esc(f.name)}">编辑</button>
-    </div>`).join('');
+      ${files.map((f) => `
+      <div class="data-row kb-row">
+        <div class="kb-file-main">
+          <div class="label">${esc(f.name.replace(/^\d{2}-/, '').replace(/\.md$/, ''))}</div>
+          <div class="desc">${(f.size / 1024).toFixed(1)} KB · ${esc(f.mtime)}</div>
+        </div>
+        <button class="btn sm" data-kb="${esc(f.name)}">编辑</button>
+      </div>`).join('')}
+    </div>`;
+  }).join('')}</div>`;
 }
 
 async function loadHistory() {
@@ -361,19 +312,15 @@ async function submit(root) {
   const note = (root.querySelector('#ai-note')?.value || '').trim();
 
   const body = { mode, note };
-  if (mode === 'point') {
-    body.point_id = Number(root.querySelector('#ai-point')?.value || 0);
-    if (!body.point_id) return toast('请选择一个知识点', 'err');
-  }
   if (mode === 'tech') {
     body.tech_id = Number(root.querySelector('#ai-tech')?.value || 0);
     if (!body.tech_id) return toast('请选择一个技术栈', 'err');
     const tech = (store.dashboard?.techs || []).find((t) => t.id === body.tech_id);
-    if (tech && tech.done === 0 && !note) {
+    if (tech && tech.status === 0 && !note) {
       const ok = await confirmDialog({
-        title: '这个技术栈还没有「已掌握」',
-        message: `「${tech.name}」下 ${tech.total} 个知识点都还没标已掌握，也没写补充说明。`
-          + '这样评估大概率只会得到很低的分。建议先去标记，或在说明里写你实际做过什么。',
+        title: '这个技术栈还没开始学',
+        message: `「${tech.name}」现在的状态是「未开始」，也没写补充说明。`
+          + '这样评估大概率只会得到很低的分。建议先去技术栈页标记状态，或在说明里写你实际做过什么。',
         confirmText: '仍然评估',
       });
       if (!ok) return;
@@ -384,14 +331,9 @@ async function submit(root) {
     if (!body.project_id) return toast('请选择一个项目', 'err');
   }
   if (mode === 'calibrate') {
-    body.kind = root.querySelector('#ai-kind')?.value || 'tech';
-    if (body.kind === 'tech') {
-      body.tech_id = Number(root.querySelector('#ai-tech')?.value || 0);
-      if (!body.tech_id) return toast('这个领域下还没有技术栈', 'err');
-    } else {
-      body.point_id = Number(root.querySelector('#ai-kpoint')?.value || 0);
-      if (!body.point_id) return toast('请选择一个知识点', 'err');
-    }
+    body.kind = 'tech';
+    body.tech_id = Number(root.querySelector('#ai-tech')?.value || 0);
+    if (!body.tech_id) return toast('这个领域下还没有技术栈', 'err');
   }
 
   btn.disabled = true;
@@ -460,10 +402,6 @@ async function runStability(root) {
   const box = root.querySelector('#ai-stability-box');
   const note = (root.querySelector('#ai-note')?.value || '').trim();
   const body = { mode, note, times: 3 };
-  if (mode === 'point') {
-    body.point_id = Number(root.querySelector('#ai-point')?.value || 0);
-    if (!body.point_id) return toast('请先选择一个知识点', 'err');
-  }
   if (mode === 'tech') {
     body.tech_id = Number(root.querySelector('#ai-tech')?.value || 0);
     if (!body.tech_id) return toast('请先选择一个技术栈', 'err');
@@ -499,40 +437,27 @@ function nowText() {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-/** 校准结果支持一键写回知识点参数 */
+/** 校准结果支持一键把重要度/难度写回技术栈 */
 function attachCalibrateActions(box, data) {
-  const point = data.target_id
-    ? points.find((p) => p.id === data.target_id)
-    : points.find((p) => p.title === data.name);
-  const tech = (store.dashboard?.techs || []).find((t) => t.name === data.name);
-  if (!point && !tech) return;
+  const techs = store.dashboard?.techs || [];
+  const tech = (data.target_id && techs.find((t) => t.id === data.target_id))
+    || techs.find((t) => t.name === data.name);
+  if (!tech) return;
 
   const bar = document.createElement('div');
   bar.className = 'row';
   bar.style.cssText = 'margin-top:18px;gap:10px';
-  if (point) {
-    bar.innerHTML = `<button class="btn primary" id="apply-calib">把重要度 ${data.result.importance} / 难度 ${data.result.difficulty} 写回清单</button>`;
-  } else {
-    bar.innerHTML = '<button class="btn" id="apply-calib">这是技术栈，去看它下面的知识点</button>';
-  }
+  bar.innerHTML = `<button class="btn primary" id="apply-calib">把重要度 ${esc(String(data.result.importance))} / 难度 ${esc(String(data.result.difficulty))} 写回技术栈</button>`;
   box.querySelector('.ai-result').appendChild(bar);
 
-  if (!point) {
-    bar.querySelector('#apply-calib').onclick = () => go('points', { tech: tech.id });
-    return;
-  }
-
   bar.querySelector('#apply-calib').onclick = async () => {
-    const target = points.find((p) => p.title === data.name);
-    if (!target) return;
-    const res2 = await api.patch(`/api/points/${target.id}`, {
+    const res2 = await api.put(`/api/techs/${tech.id}`, {
       importance: data.result.importance,
       difficulty: data.result.difficulty,
     });
     if (!res2.ok) return toast(res2.error.message, 'err');
-    toast('已写回，去知识点页看看', 'ok');
-    const r = await api.get('/api/points');
-    if (r.ok) points = r.data.items;
+    toast('已写回技术栈', 'ok');
+    await store.loadDashboard();
   };
 }
 
@@ -569,8 +494,6 @@ export async function render(root, params = {}) {
   const status = await api.get('/api/ai/status');
   const ready = status.ok && status.data.ready;
 
-  const pRes = await api.get('/api/points');
-  points = pRes.ok ? pRes.data.items : [];
   await Promise.all([loadHistory(), loadKb()]);
 
   root.innerHTML = `
@@ -611,8 +534,10 @@ export async function render(root, params = {}) {
   root.querySelector('#ai-result').onclick = (event) => {
     const button = event.target.closest('[data-evidence]');
     if (!button) return;
-    const point = points.find((p) => p.code === button.dataset.evidence);
-    if (point) go('points', { tech: point.tech_id, pointCode: point.code });
+    const code = button.dataset.evidence || '';
+    const id = Number(code.replace(/^T/, ''));
+    const tech = (store.dashboard?.techs || []).find((t) => t.id === id);
+    if (tech) go('library', { techId: tech.id });
     else toast('这条学习记录已删除或归档', 'err');
   };
   root.querySelector('.ai-modes').onclick = (e) => {

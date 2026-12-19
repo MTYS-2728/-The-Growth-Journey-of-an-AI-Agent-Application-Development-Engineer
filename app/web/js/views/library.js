@@ -1,4 +1,4 @@
-/* 资料库：领域 / 技术栈 / 知识点 / 资料·笔记（所见即所得编辑） */
+/* 资料库：领域 / 技术栈 / 文件（所见即所得编辑） */
 import { api } from '../api.js';
 import { esc, toast } from '../utils.js';
 import { confirmDialog, confirmDanger, formDialog, localizeToolbar } from '../ui.js';
@@ -148,8 +148,10 @@ function renderTree(root) {
     const open = expanded.has(group.path);
     return `
       <div class="lib-section">
-        <div class="lib-node dir" data-dir="${esc(group.path)}" style="font-weight:600;color:var(--text)">
-          <span class="ico tri-ico" data-open="${open ? '1' : '0'}"></span><span class="truncate">${esc(group.label)}</span>
+        <div class="lib-node dir lib-domain" data-dir="${esc(group.path)}">
+          <span class="ico tri-ico" data-open="${open ? '1' : '0'}"></span>
+          <span class="truncate">${esc(group.label)}</span>
+          <span class="lib-count">${(group.children || []).length}</span>
         </div>
         ${open ? `<div class="lib-children">${(group.children || []).map(nodeHtml).join('')}</div>` : ''}
       </div>`;

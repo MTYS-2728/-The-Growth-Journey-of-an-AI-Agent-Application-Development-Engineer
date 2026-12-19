@@ -17,10 +17,9 @@ def test_degradable_codes():
 
 @pytest.mark.parametrize("code", list(ai.DEGRADABLE))
 def test_fallback_result_is_always_usable(code):
-    out = ai._fallback_result("point", {"status": 2}, AIError("boom", code))
+    out = ai._fallback_result("tech", {"tech_name": "不存在的技术栈"}, AIError("boom", code))
     assert out["degraded"] is True
     assert out["degraded_reason"]
-    assert out["score"] == 100.0
     assert "AI 评估未完成" in out["verdict"]
     assert out["dimensions"] == []
     assert len(out["suggestions"]) >= 2
@@ -37,12 +36,10 @@ def test_fallback_levels(monkeypatch, score, level):
     assert out["score"] == score
 
 
-def test_rule_score_point_uses_scoring():
-    assert ai._rule_score("point", {"status": 1}) == 45.0
-    assert ai._rule_score("point", {"status": 0}) == 0.0
-    assert ai._rule_score("point", {"status": 2}) == 100.0
+def test_rule_score_unknown_mode_returns_none():
     # 不支持的模式返回 None，前端会显示「未评级」而不是乱编一个分
     assert ai._rule_score("project", {}) is None
+    assert ai._rule_score("calibrate", {}) is None
 
 
 def test_parse_json_handles_fences_and_prose():
@@ -63,7 +60,7 @@ def test_stability_uses_real_review(monkeypatch):
         return {"score": next(seq), "result": {"verdict": "ok"}, "degraded": False}
 
     monkeypatch.setattr(ai, "review", fake_review)
-    out = ai.stability("point", {"point_id": 1}, times=3)
+    out = ai.stability("tech", {"tech_id": 1}, times=3)
     assert len(calls) == 3
     assert all(p.get("_no_persist") for p in calls), "稳定性测试不能污染历史"
     assert out["scores"] == [60.0, 62.0, 64.0]

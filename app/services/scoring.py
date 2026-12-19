@@ -1,7 +1,8 @@
 """评分：纯函数，无 IO。
 
-知识点得分 = 完成情况折算（0 / partial_credit / 100），
-按「重要度 × 难度」加权后聚合到技术栈 → 领域 → 总分。
+v4.0 两级架构：技术栈得分 = 学习状态折算（0 / partial_credit / 100），
+按「重要度 × 难度」加权后聚合到领域 → 总分。
+旧版按知识点汇总的算法保留在 compute_from_points 里，只用于历史备份回填。
 """
 from __future__ import annotations
 
@@ -16,7 +17,8 @@ def _get(row, key, default=0):
     return default if value is None else value
 
 
-def point_score(status: int, settings: dict) -> float:
+def item_score(status: int, settings: dict) -> float:
+    """技术栈状态折算成分数：0 未开始 / 1 学习中（partial_credit）/ 2 已掌握。"""
     if status >= 2:
         return 100.0
     if status == 1:
@@ -24,7 +26,7 @@ def point_score(status: int, settings: dict) -> float:
     return 0.0
 
 
-def point_weight(importance: int, difficulty: int, settings: dict) -> float:
+def item_weight(importance: int, difficulty: int, settings: dict) -> float:
     impf = float(settings.get("importance_factor", 1.0))
     difff = float(settings.get("difficulty_factor", 1.0))
     return max(0.2, 1 + 0.3 * (importance - 2) * impf + 0.15 * (difficulty - 3) * difff)
@@ -50,36 +52,25 @@ def level_of(overall: float) -> dict:
     return {"code": "L1", "title": "刚起步", "next": 20, "progress": 0.0}
 
 
-def compute(rows, techs, domains, settings: dict) -> dict:
-    """rows: point_repo.all_for_score()；techs: tech_repo.list_all()；
-    domains: domain_repo.list_all()（含自定义领域）"""
-    point_scores: dict[int, dict] = {}
-    tech_acc: dict[int, list] = {}
+def compute(techs, domains, settings: dict) -> dict:
+    """两级评分：techs 为 tech 表全部行（含 status/importance/difficulty），domains 为领域表。"""
+    tech_scores: dict[int, dict] = {}
     domain_acc: dict[str, list] = {}
     global_acc: list = []
 
-    for row in rows:
-        status = int(_get(row, "status", 0))
-        difficulty = int(_get(row, "difficulty", 3))
-        importance = int(_get(row, "importance", 2))
-        score = point_score(status, settings)
-        weight = point_weight(importance, difficulty, settings)
+    for tech in techs:
+        status = int(_get(tech, "status", 0))
+        importance = int(_get(tech, "importance", 2))
+        difficulty = int(_get(tech, "difficulty", 3))
+        score = item_score(status, settings)
+        weight = item_weight(importance, difficulty, settings)
 
-        point_scores[int(_get(row, "id"))] = {
+        tech_scores[int(_get(tech, "id"))] = {
             "score": round(score, 1),
             "weight": round(weight, 2),
         }
-
-        tech_id = int(_get(row, "tech_id", 0))
-        tech_acc.setdefault(tech_id, []).append((score, weight))
-        domain_acc.setdefault(str(_get(row, "domain", "")), []).append((score, weight))
+        domain_acc.setdefault(str(_get(tech, "domain", "")), []).append((score, weight))
         global_acc.append((score, weight))
-
-    tech_scores = {}
-    for tech in techs:
-        tid = int(tech["id"])
-        pairs = tech_acc.get(tid, [])
-        tech_scores[tid] = {"score": round(_wavg(pairs), 1), "total": len(pairs)}
 
     domain_items = []
     for dom in domains:
@@ -99,8 +90,34 @@ def compute(rows, techs, domains, settings: dict) -> dict:
         "level": level_of(overall),
         "domains": domain_items,
         "tech_scores": tech_scores,
-        "point_scores": point_scores,
     }
+
+
+def compute_from_points(rows, techs, domains, settings: dict) -> dict:
+    """旧版三级算法（知识点 → 技术栈 → 领域 → 总分），只用于回填历史备份。"""
+    tech_acc: dict[int, list] = {}
+    domain_acc: dict[str, list] = {}
+    global_acc: list = []
+
+    for row in rows:
+        status = int(_get(row, "status", 0))
+        score = item_score(status, settings)
+        weight = item_weight(int(_get(row, "importance", 2)), int(_get(row, "difficulty", 3)), settings)
+        tech_id = int(_get(row, "tech_id", 0))
+        tech_acc.setdefault(tech_id, []).append((score, weight))
+        domain_acc.setdefault(str(_get(row, "domain", "")), []).append((score, weight))
+        global_acc.append((score, weight))
+
+    tech_scores = {int(t["id"]): {"score": round(_wavg(tech_acc.get(int(t["id"]), [])), 1),
+                                  "total": len(tech_acc.get(int(t["id"]), []))} for t in techs}
+    domain_items = [{
+        "key": dom["code"], "label": dom["name"], "color": dom["color"],
+        "source": dom["source"], "score": round(_wavg(domain_acc.get(dom["code"], [])), 1),
+        "total": len(domain_acc.get(dom["code"], [])),
+    } for dom in domains]
+    overall = round(_wavg(global_acc), 1)
+    return {"overall": overall, "level": level_of(overall),
+            "domains": domain_items, "tech_scores": tech_scores}
 
 
 def progress_of(statuses) -> dict:

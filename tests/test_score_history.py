@@ -7,7 +7,7 @@ import pytest
 
 from app import config
 from app.db.connection import get_conn, init_database, query
-from app.repositories import point_repo
+from app.repositories import tech_repo
 from app.services import backup as backup_service
 from app.services import score_history
 
@@ -17,7 +17,7 @@ def fresh_history():
     init_database()
     conn = get_conn()
     conn.execute("DELETE FROM score_history")
-    conn.execute("UPDATE point SET status = 0")
+    conn.execute("UPDATE tech SET status = 0")
     conn.commit()
     yield
 
@@ -40,8 +40,8 @@ def test_record_is_idempotent_per_day():
 
 def test_record_updates_when_progress_changes():
     first = score_history.record()
-    for row in point_repo.list_all()[:3]:
-        point_repo.set_status(row["id"], 2)
+    for row in tech_repo.list_all()[:3]:
+        tech_repo.set_status(row["id"], 2)
     second = score_history.record()
     assert second["done"] == first["done"] + 3
     assert second["overall"] > first["overall"]
@@ -83,7 +83,7 @@ def test_backfill_restores_real_history_without_overwriting(tmp_path, monkeypatc
     bak = folder / "auto-20261120-010000.db"
     assert backup_service._snapshot(bak) is True
     conn = sqlite3.connect(str(bak))
-    conn.execute("UPDATE point SET status = 2 WHERE archived = 0")
+    conn.execute("UPDATE tech SET status = 2")
     conn.commit()
     conn.close()
 

@@ -1,4 +1,4 @@
-/* 技术栈：按领域分组，领域与技术栈都可自增自删 */
+/* 技术栈：按领域分组；学习状态 / 重要度 / 难度都在技术栈上；领域与技术栈都能调顺序 */
 import { api } from '../api.js';
 import { store } from '../store.js';
 import { esc, fmtScore, fmtPct, toast, debounce } from '../utils.js';
@@ -7,7 +7,7 @@ import { syncSidebar } from '../shell.js';
 import { go } from '../nav.js';
 
 export const title = '技术栈';
-export const subtitle = '按领域分组，领域和技术栈都能自己加';
+export const subtitle = '按领域分组；三态标记学习进度，箭头可以调顺序';
 
 let allGroups = [];
 let allTechs = [];
@@ -23,32 +23,47 @@ const COLORS = [
   { value: '#E08A4B', label: '橙色' },
   { value: '#4FB6A5', label: '薄荷' },
 ];
+const STATUS = [
+  { value: 0, label: '未开始', cls: 'wait' },
+  { value: 1, label: '学习中', cls: 'doing' },
+  { value: 2, label: '已掌握', cls: 'done' },
+];
+const IMP_LABEL = { 1: '了解', 2: '常用', 3: '核心' };
 
-function techCard(tech) {
+function statusSwitch(tech) {
+  const cur = STATUS[tech.status] ? tech.status : 0;
+  return `<div class="tech-status" role="group" aria-label="学习状态">${STATUS.map((s) => `
+    <button class="ts-btn ${s.cls} ${cur === s.value ? 'on' : ''}" data-status="${s.value}"
+            data-tech="${tech.id}" title="标记为「${s.label}」">${s.label}</button>`).join('')}</div>`;
+}
+
+function techCard(tech, idx, count) {
+  const st = STATUS[tech.status] || STATUS[0];
   return `
-  <div class="tech-card" data-tech="${tech.id}">
+  <div class="tech-card is-${st.cls}" data-tech="${tech.id}">
     <div class="name">
       <span style="width:9px;height:9px;border-radius:99px;background:${esc(tech.color)};flex-shrink:0"></span>
-      ${esc(tech.name)}
-      ${tech.source === 'custom' ? `<button class="x" data-del="${tech.id}" title="删除">×</button>` : ''}
+      <span class="truncate" title="${esc(tech.name)}">${esc(tech.name)}</span>
+      <span class="grow"></span>
+      <button class="icon-btn xs" data-move-tech="-1" data-tech="${tech.id}" title="在领域内前移"
+              ${idx === 0 ? 'disabled' : ''}>↑</button>
+      <button class="icon-btn xs" data-move-tech="1" data-tech="${tech.id}" title="在领域内后移"
+              ${idx === count - 1 ? 'disabled' : ''}>↓</button>
+      <button class="icon-btn xs danger" data-del="${tech.id}" title="删除这个技术栈">×</button>
     </div>
-    <div class="nums"><b>${fmtScore(tech.score)}</b><span>分 · ${tech.done}/${tech.total} 已掌握</span></div>
-    <div class="bar"><i style="width:${(tech.progress * 100).toFixed(1)}%;background:${esc(tech.color)}"></i></div>
-    <div class="foot">
-      <span>完成率 ${fmtPct(tech.progress)}</span>
-      <span>${tech.doing} 个在学</span>
-    </div>
+    <div class="nums"><b>${fmtScore(tech.score)}</b><span>分 · ${esc(IMP_LABEL[tech.importance] || '常用')} · 难度 ${tech.difficulty}/5</span></div>
+    ${statusSwitch(tech)}
     <div class="act">
-      <button class="btn sm" data-open="${tech.id}">看知识点</button>
-      <button class="btn sm" data-all="${tech.id}">全掌握</button>
+      <button class="btn sm" data-open="${tech.id}">资料</button>
       <button class="btn sm" data-edit-tech="${tech.id}">编辑</button>
     </div>
   </div>`;
 }
 
-function domainBlock(group) {
+function domainBlock(group, idx, total) {
   const body = group.items.length
-    ? `<div class="tech-grid">${group.items.map(techCard).join('')}</div>`
+    ? `<div class="tech-grid">${group.items.map((t, i) => techCard(t, i, group.items.length)).join('')}
+        ${''}</div>`
     : `<div class="empty" style="padding:26px 0"><div class="ico">◫</div>
          这个领域还没有技术栈，点右上角「新增技术栈」挂进来</div>`;
   return `
@@ -56,9 +71,13 @@ function domainBlock(group) {
     <div class="dim-head">
       <span class="dot" style="background:${esc(group.color)}"></span>
       <h3>${esc(group.label)}</h3>
-      <span class="badge gray">${group.tech_count} 个技术栈 · ${group.done}/${group.total}</span>
+      <span class="badge gray">${group.tech_count} 个技术栈 · ${group.done}/${group.total} 已掌握</span>
       <div class="bar"><i style="width:${fmtPct(group.progress)};background:${esc(group.color)}"></i></div>
       <span class="pct">${fmtPct(group.progress)}</span>
+      <button class="icon-btn xs" data-move-domain="-1" data-domain="${esc(group.key)}"
+              title="领域上移" ${idx === 0 ? 'disabled' : ''}>↑</button>
+      <button class="icon-btn xs" data-move-domain="1" data-domain="${esc(group.key)}"
+              title="领域下移" ${idx === total - 1 ? 'disabled' : ''}>↓</button>
       <button class="btn sm" data-edit-domain="${esc(group.key)}" title="重命名 / 编辑简介">编辑</button>
       ${group.source === 'custom'
         ? `<button class="icon-del" data-del-domain="${esc(group.key)}" title="删除这个领域">×</button>`
@@ -86,7 +105,7 @@ function renderBody(root) {
     .map((g) => ({ ...g, items: q ? g.items.filter((t) => t.name.toLowerCase().includes(q)) : g.items }))
     .filter((g) => !q || g.items.length);
   body.innerHTML = groups.length
-    ? groups.map(domainBlock).join('')
+    ? groups.map((g, i) => domainBlock(g, i, groups.length)).join('')
     : '<div class="empty" style="padding:40px 0"><div class="ico">⌕</div>没有匹配的技术栈</div>';
   const counter = root.querySelector('#domain-count');
   if (counter) counter.textContent = `${allGroups.length} 个领域 · ${allTechs.length} 个技术栈`;
@@ -120,15 +139,25 @@ async function addTech(root) {
     fields: [
       {
         key: 'domain', label: '所属领域 *', type: 'select',
-        value: domains[0]?.key,
+        value: view.domain || domains[0]?.key,
         options: domains.map((d) => ({ value: d.key, label: d.label })),
       },
       { key: 'name', label: '技术栈名称 *', placeholder: '例如：AutoGen、Kubernetes、Dify' },
+      { key: 'importance', label: '岗位重要度', type: 'select', value: 2,
+        options: [1, 2, 3].map((v) => ({ value: v, label: `${IMP_LABEL[v]}（${v}）` })) },
+      { key: 'difficulty', label: '学习难度', type: 'select', value: 3,
+        options: [1, 2, 3, 4, 5].map((v) => ({ value: v, label: `${v} / 5` })) },
+      { key: 'intro', label: '简介（一句话说明它解决什么问题）', type: 'textarea',
+        placeholder: '例：主流 Agent 编排框架，用状态图描述多步流程' },
     ],
   });
   if (!result) return;
   if (!result.name) return toast('技术栈名称不能为空', 'err');
-  const res = await api.post('/api/techs', { name: result.name, domain: result.domain });
+  const res = await api.post('/api/techs', {
+    name: result.name, domain: result.domain,
+    importance: Number(result.importance || 2), difficulty: Number(result.difficulty || 3),
+    intro: result.intro || '',
+  });
   if (!res.ok) return toast(res.error.message, 'err');
   toast(`已添加「${result.name}」`, 'ok');
   await store.loadMeta();
@@ -145,12 +174,21 @@ async function editTechDialog(root, techId) {
     submitText: '保存',
     fields: [
       { key: 'name', label: '名称', value: tech.name },
+      { key: 'importance', label: '岗位重要度', type: 'select', value: tech.importance || 2,
+        options: [1, 2, 3].map((v) => ({ value: v, label: `${IMP_LABEL[v]}（${v}）` })) },
+      { key: 'difficulty', label: '学习难度', type: 'select', value: tech.difficulty || 3,
+        options: [1, 2, 3, 4, 5].map((v) => ({ value: v, label: `${v} / 5` })) },
       { key: 'intro', label: '简介（一句话说明它解决什么问题）', type: 'textarea',
         value: tech.intro || '', placeholder: '例：主流 Agent 编排框架，用状态图描述多步流程' },
     ],
   });
   if (!out) return;
-  const res = await api.put(`/api/techs/${techId}`, out);
+  const res = await api.put(`/api/techs/${techId}`, {
+    name: out.name,
+    importance: Number(out.importance || 2),
+    difficulty: Number(out.difficulty || 3),
+    intro: out.intro || '',
+  });
   if (!res.ok) return toast(res.error.message, 'err');
   toast(out.name && out.name !== tech.name ? '已重命名，资料目录一起改了' : '已保存', 'ok');
   await store.loadDashboard();
@@ -182,8 +220,73 @@ async function editDomainDialog(root, code) {
   await load(root);
 }
 
+async function setStatus(root, techId, status) {
+  const res = await api.post(`/api/techs/${techId}/status`, { status });
+  if (!res.ok) return toast(res.error.message, 'err');
+  await store.loadDashboard();
+  syncSidebar();
+  await load(root);
+}
+
+async function moveTech(root, techId, dir) {
+  const group = allGroups.find((g) => g.items.some((t) => t.id === techId));
+  if (!group) return;
+  const items = group.items.map((t) => t.id);
+  const i = items.indexOf(techId);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= items.length) return;
+  [items[i], items[j]] = [items[j], items[i]];
+  const ordered = [];
+  allGroups.forEach((g) => {
+    if (g.key === group.key) ordered.push(...items);
+    else ordered.push(...g.items.map((t) => t.id));
+  });
+  const res = await api.post('/api/techs/reorder', { ids: ordered });
+  if (!res.ok) return toast(res.error.message, 'err');
+  await store.loadDashboard();
+  syncSidebar();
+  await load(root);
+}
+
+async function moveDomain(root, code, dir) {
+  const codes = allGroups.map((g) => g.key);
+  const i = codes.indexOf(code);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= codes.length) return;
+  [codes[i], codes[j]] = [codes[j], codes[i]];
+  const res = await api.post('/api/domains/reorder', { codes });
+  if (!res.ok) return toast(res.error.message, 'err');
+  await store.loadMeta();
+  await store.loadDashboard();
+  syncSidebar();
+  await load(root);
+}
+
 function bind(root) {
   root.querySelector('#tech-body').onclick = async (e) => {
+    const statusBtn = e.target.closest('[data-status][data-tech]');
+    if (statusBtn) {
+      e.stopPropagation();
+      await setStatus(root, Number(statusBtn.dataset.tech), Number(statusBtn.dataset.status));
+      return;
+    }
+
+    const moveTechBtn = e.target.closest('[data-move-tech]');
+    if (moveTechBtn) {
+      e.stopPropagation();
+      if (moveTechBtn.disabled) return;
+      await moveTech(root, Number(moveTechBtn.dataset.tech), Number(moveTechBtn.dataset.moveTech));
+      return;
+    }
+
+    const moveDomainBtn = e.target.closest('[data-move-domain]');
+    if (moveDomainBtn) {
+      e.stopPropagation();
+      if (moveDomainBtn.disabled) return;
+      await moveDomain(root, moveDomainBtn.dataset.domain, Number(moveDomainBtn.dataset.moveDomain));
+      return;
+    }
+
     const editTech = e.target.closest('[data-edit-tech]');
     if (editTech) {
       e.stopPropagation();
@@ -203,13 +306,14 @@ function bind(root) {
       e.stopPropagation();
       const ok = await confirmDanger({
         title: '删除这个技术栈？',
-        message: '它下面的知识点会一起删除，资料文件会移到「未分类/已删除技术栈」保留。',
+        message: '技术栈会从清单移除，资料文件会移到「未分类/已删除技术栈」保留，需要时可以重新建回来。',
         confirmText: '删除技术栈',
       });
       if (!ok) return;
       const res = await api.del(`/api/techs/${delTech.dataset.del}`);
       if (!res.ok) return toast(res.error.message, 'err');
       toast('已删除', 'ok');
+      await store.loadMeta();
       await store.loadDashboard();
       syncSidebar();
       await load(root);
@@ -223,7 +327,7 @@ function bind(root) {
       const group = (store.dashboard?.domains || []).find((d) => d.key === code);
       const ok = await confirmDanger({
         title: `删除领域「${group?.label || code}」？`,
-        message: '只删分类，不影响其他领域。若该领域下还有技术栈，需要先把它们移走。',
+        message: '只删分类，不影响其他领域。若该领域下还有技术栈，需要先把它们删掉或移走。',
         confirmText: '删除领域',
       });
       if (!ok) return;
@@ -237,22 +341,10 @@ function bind(root) {
       return;
     }
 
-    const allBtn = e.target.closest('[data-all]');
-    if (allBtn) {
-      e.stopPropagation();
-      const res = await api.post(`/api/techs/${allBtn.dataset.all}/status`, { status: 2 });
-      if (!res.ok) return toast(res.error.message, 'err');
-      toast(`已标记 ${res.data.changed} 个知识点`, 'ok');
-      await store.loadDashboard();
-      syncSidebar();
-      await load(root);
-      return;
-    }
-
     const openBtn = e.target.closest('[data-open]');
     if (openBtn) {
       e.stopPropagation();
-      go('points', { tech: Number(openBtn.dataset.open) });
+      go('library', { techId: Number(openBtn.dataset.open) });
     }
   };
 }
@@ -263,7 +355,7 @@ export async function render(root) {
     <div class="page">
       <div class="filter-bar">
         <span class="badge blue lg" id="domain-count">—</span>
-        <span class="tiny muted">技术栈得分由其中知识点的完成情况加权得出</span>
+        <span class="tiny muted">点三态按钮切换学习状态；↑↓ 调整领域与技术栈顺序</span>
         <select class="select" id="tech-domain-filter" style="width:150px;height:38px;margin-left:auto">
           <option value="">全部领域</option>
           ${(store.dashboard?.domains || []).map((d) => `<option value="${d.key}">${esc(d.label)}</option>`).join('')}

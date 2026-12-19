@@ -17,9 +17,8 @@ def status(ctx: Ctx) -> dict:
 
 
 def review(ctx: Ctx) -> dict:
-    mode = ctx.b("mode") or "point"
+    mode = ctx.b("mode") or "tech"
     params = {
-        "point_id": ctx.b("point_id"),
         "tech_id": ctx.b("tech_id"),
         "domain": ctx.b("domain"),
         "project_id": ctx.b("project_id"),
@@ -29,9 +28,8 @@ def review(ctx: Ctx) -> dict:
 
 
 def stability(ctx: Ctx) -> dict:
-    mode = ctx.b("mode") or "point"
+    mode = ctx.b("mode") or "tech"
     params = {
-        "point_id": ctx.b("point_id"),
         "tech_id": ctx.b("tech_id"),
         "project_id": ctx.b("project_id"),
         "domain": ctx.b("domain"),
@@ -47,7 +45,6 @@ def calibrate(ctx: Ctx) -> dict:
         "domain_label": ctx.b("domain_label"),
         "note": ctx.b("note"),
         "tech_id": ctx.b("tech_id"),
-        "point_id": ctx.b("point_id"),
     }
     return _wrap(ai.calibrate, params)
 

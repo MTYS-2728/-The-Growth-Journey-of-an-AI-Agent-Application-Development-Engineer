@@ -111,9 +111,11 @@ export function formDialog({ title, fields, submitText = '确定' }) {
       </div>`;
     }
     if (field.type === 'textarea') {
+      const rows = Math.max(1, Number(field.rows) || 3);
       return `<div class="field" style="margin-bottom:16px">
         <label>${esc(field.label)}</label>
-        <textarea class="textarea" data-key="${field.key}" placeholder="${esc(field.placeholder || '')}">${esc(field.value || '')}</textarea>
+        <textarea class="textarea" data-key="${field.key}" rows="${rows}"
+                  placeholder="${esc(field.placeholder || '')}">${esc(field.value || '')}</textarea>
       </div>`;
     }
     return `<div class="field" style="margin-bottom:16px">

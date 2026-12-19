@@ -8,7 +8,7 @@ from typing import Callable
 
 from app.api.context import ApiError, Ctx
 from app.api.handlers import (ai, dashboard, data, domain, hobby, library, meta,
-                              point, project, resume, settings, tech, todo)
+                              project, resume, settings, tech, todo)
 
 Route = tuple[str, re.Pattern, Callable[[Ctx], object]]
 
@@ -22,14 +22,9 @@ ROUTES: list[Route] = [
     ("PATCH", re.compile(r"^/api/todos/(\d+)$"), todo.patch_item),
     ("DELETE", re.compile(r"^/api/todos/(\d+)$"), todo.delete_item),
 
-    ("GET", re.compile(r"^/api/points$"), point.list_items),
-    ("POST", re.compile(r"^/api/points$"), point.create_item),
-    ("PATCH", re.compile(r"^/api/points/(\d+)$"), point.patch_item),
-    ("DELETE", re.compile(r"^/api/points/(\d+)$"), point.delete_item),
-    ("POST", re.compile(r"^/api/points/(\d+)/status$"), point.set_status),
-
     ("GET", re.compile(r"^/api/domains$"), domain.list_items),
     ("POST", re.compile(r"^/api/domains$"), domain.create_item),
+    ("POST", re.compile(r"^/api/domains/reorder$"), domain.reorder),
     ("PUT", re.compile(r"^/api/domains/([A-Za-z0-9_]+)$"), domain.update_item),
     ("DELETE", re.compile(r"^/api/domains/([A-Za-z0-9_]+)$"), domain.delete_item),
 
@@ -37,7 +32,8 @@ ROUTES: list[Route] = [
     ("POST", re.compile(r"^/api/techs$"), tech.create_item),
     ("PUT", re.compile(r"^/api/techs/(\d+)$"), tech.update_item),
     ("DELETE", re.compile(r"^/api/techs/(\d+)$"), tech.delete_item),
-    ("POST", re.compile(r"^/api/techs/(\d+)/status$"), tech.bulk_status),
+    ("POST", re.compile(r"^/api/techs/reorder$"), tech.reorder),
+    ("POST", re.compile(r"^/api/techs/(\d+)/status$"), tech.set_status),
 
     ("GET", re.compile(r"^/api/settings$"), settings.get),
     ("PUT", re.compile(r"^/api/settings$"), settings.put),
@@ -103,7 +99,7 @@ ROUTES: list[Route] = [
 ]
 
 
-_TRACK_PREFIXES = ("/api/points", "/api/techs", "/api/domains",
+_TRACK_PREFIXES = ("/api/techs", "/api/domains",
                    "/api/settings", "/api/data")
 
 

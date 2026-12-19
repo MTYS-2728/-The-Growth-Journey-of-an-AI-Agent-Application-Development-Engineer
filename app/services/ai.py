@@ -11,7 +11,7 @@ from pathlib import Path
 from datetime import datetime
 
 from app import config
-from app.repositories import ai_repo, domain_repo, point_repo, project_repo, resume_repo, tech_repo
+from app.repositories import ai_repo, domain_repo, project_repo, resume_repo, tech_repo
 from app.services import dashboard as dashboard_service
 from app.services import scoring
 from app.services import project as project_service
@@ -24,7 +24,6 @@ MODEL = os.environ.get("AGENTPATH_LLM_MODEL", "deepseek-chat")
 TIMEOUT = 120
 
 MODE_LABELS = {
-    "point": "知识点",
     "tech": "技术栈",
     "overall": "岗位要求",
     "calibrate": "参数评定",
@@ -62,7 +61,6 @@ def kb_files() -> list[dict]:
 
 # 每个评估模式只取相关的知识库分类，避免把无关内容塞进上下文
 KB_FILES_BY_MODE = {
-    "point": ("02", "04", "05"),      # 锚点 + 扣分点 + 面试考察
     "tech": ("01", "03", "04"),       # 基准 + 技术栈分级 + 扣分点
     "domain": ("01", "03", "04"),
     "overall": ("01", "02", "04"),    # 基准 + 锚点 + 扣分点
@@ -245,43 +243,28 @@ def chat(messages: list[dict], temperature: float = 0.3, max_tokens: int = 1800)
 
 
 # ---------------------------------------------------------------- 上下文组装
-def _point_ctx(point_id: int, note: str) -> dict:
-    row = point_repo.get(point_id)
-    if not row:
-        raise AIError("知识点不存在", "NOT_FOUND")
-    detail = row["detail"]
-    return {
-        "kb": kb_text("point"),
-        "tech_name": row["tech_name"],
-        "domain_label": row["domain"],
-        "title": row["title"],
-        "detail": detail,
-        "importance_label": {1: "了解", 2: "常用", 3: "核心"}.get(row["importance"], "常用"),
-        "difficulty": row["difficulty"],
-        "status": row["status"],
-        "status_label": ["未开始", "学习中", "已掌握"][row["status"]],
-        "note": note,
-    }
-
-
 def _tech_ctx(tech_id: int, note: str) -> dict:
     tech = tech_repo.get(tech_id)
     if not tech:
         raise AIError("技术栈不存在", "NOT_FOUND")
     dom = domain_repo.get(tech["domain"])
-    points = [r for r in point_repo.list_all(tech_id=tech_id)]
-    if not points:
-        raise AIError("这个技术栈下还没有知识点", "EMPTY")
+    status = int(tech["status"] if tech["status"] is not None else 0)
+    importance = int(tech["importance"] if tech["importance"] is not None else 2)
+    difficulty = int(tech["difficulty"] if tech["difficulty"] is not None else 3)
+    try:
+        from app.services import library as library_service
+        files = [f["name"] for f in library_service.tech_files(tech_id).get("files", [])][:30]
+    except Exception:  # noqa: BLE001
+        files = []
     return {
         "kb": kb_text("tech"),
         "tech_name": tech["name"],
         "domain_label": dom["name"] if dom else tech["domain"],
-        "points": [{
-            "title": r["title"],
-            "status_label": ["未开始", "学习中", "已掌握"][r["status"]],
-            "importance_label": {1: "了解", 2: "常用", 3: "核心"}.get(r["importance"], "常用"),
-            "difficulty": r["difficulty"],
-        } for r in points],
+        "intro": tech["intro"] or "",
+        "status_label": config.STATUS_LABELS.get(status, "未开始"),
+        "importance_label": config.IMPORTANCE_LABELS.get(importance, "常用"),
+        "difficulty": difficulty,
+        "files": files,
         "note": note,
     }
 
@@ -290,26 +273,26 @@ def _domain_ctx(domain: str, note: str) -> dict:
     dom = domain_repo.get(domain)
     if not dom:
         raise AIError("领域不存在", "NOT_FOUND")
-    points = [r for r in point_repo.list_all(domain=domain)]
-    if not points:
-        raise AIError("这个领域下还没有知识点", "EMPTY")
+    techs = [t for t in tech_repo.list_all() if t["domain"] == domain]
+    if not techs:
+        raise AIError("这个领域下还没有技术栈", "EMPTY")
     return {
         "kb": kb_text("domain"),
         "domain_label": dom["name"],
-        "points": [{
-            "title": r["title"],
-            "status_label": ["未开始", "学习中", "已掌握"][r["status"]],
-            "importance_label": {1: "了解", 2: "常用", 3: "核心"}.get(r["importance"], "常用"),
-            "difficulty": r["difficulty"],
-        } for r in points],
+        "techs": [{
+            "name": r["name"],
+            "status_label": config.STATUS_LABELS.get(int(r["status"] or 0), "未开始"),
+            "importance_label": config.IMPORTANCE_LABELS.get(int(r["importance"] or 2), "常用"),
+            "difficulty": int(r["difficulty"] or 3),
+        } for r in techs],
         "note": note,
     }
 
 
 def _overall_ctx(note: str) -> dict:
     data = dashboard_service.build()
-    gaps = [g for g in point_repo.list_all() if g["status"] < 2 and g["importance"] >= 2]
-    gaps.sort(key=lambda g: (-g["importance"], -g["difficulty"]))
+    gaps = [t for t in data["techs"] if t["status"] < 2 and t["importance"] >= 2]
+    gaps.sort(key=lambda t: (-t["importance"], -t["difficulty"]))
     return {
         "kb": kb_text("overall"),
         "counts": data["counts"],
@@ -317,9 +300,9 @@ def _overall_ctx(note: str) -> dict:
         "domains": data["domains"],
         "techs": data["techs"],
         "gaps": [{
-            "title": g["title"],
-            "tech_name": g["tech_name"],
-            "importance_label": {1: "了解", 2: "常用", 3: "核心"}.get(g["importance"], "常用"),
+            "title": g["name"],
+            "tech_name": g["domain_label"],
+            "importance_label": config.IMPORTANCE_LABELS.get(g["importance"], "常用"),
         } for g in gaps[:40]],
         "note": note,
     }
@@ -364,30 +347,28 @@ def _resume_ctx(note: str) -> dict:
     data = resume_repo.get()["data"]
     resume = resume_export.to_text(data)
     skills_text = resume_export.to_text({**data, "basic": {"title": (data.get("basic") or {}).get("title")}})
-    rows = point_repo.list_all()
     techs = tech_repo.list_all()
-    matched = set()
+    matched = []
     for tech in techs:
         terms = [tech["name"], *tech["name"].split(" / ")]
         terms.extend(re.findall(r"(?<![a-zA-Z])[A-Za-z][A-Za-z0-9+-]{2,}", tech["name"]))
         if any(_mentioned(term, skills_text) for term in terms):
-            matched.add(tech["id"])
-
-    direct, related = [], []
-    for row in rows:
-        if _mentioned(row["title"], skills_text):
-            direct.append(row)
-        elif row["tech_id"] in matched:
-            related.append(row)
-    candidates = direct + related
-    evidence = [{"code": r["code"], "tech": r["tech_name"], "title": r["title"],
-                 "status": config.STATUS_LABELS.get(r["status"], "未知")}
+            matched.append(tech)
+    learned = [t for t in techs if int(t["status"] or 0) > 0]
+    seen, candidates = set(), []
+    for row in matched + learned:
+        if row["id"] in seen:
+            continue
+        seen.add(row["id"])
+        candidates.append(row)
+    candidates.sort(key=lambda r: (-int(r["status"] or 0), -int(r["importance"] or 2)))
+    evidence = [{"code": f"T{r['id']}", "tech": r["name"], "title": r["name"],
+                 "status": config.STATUS_LABELS.get(int(r["status"] or 0), "未知")}
                 for r in candidates[:80]]
-    lines = [f"[{e['code']}] {e['tech']} / {e['title']}：{e['status']}" for e in evidence]
+    lines = [f"[{e['code']}] {e['tech']}：{e['status']}" for e in evidence]
     if len(candidates) > len(lines):
         lines.append("只展示前 80 条匹配记录，其余未知。")
-    matched.update(r["tech_id"] for r in direct)
-    tech_names = {str(t["id"]): t["name"] for t in techs if t["id"] in matched}
+    tech_names = {str(t["id"]): t["name"] for t in techs}
     projects = []
     for project in project_repo.list_all():
         names = [tech_names[i.strip()] for i in project["tech_ids"].split(",") if i.strip() in tech_names]
@@ -395,9 +376,9 @@ def _resume_ctx(note: str) -> dict:
             projects.append(f"{project['name']}（关联技术栈：{'、'.join(names)}）")
     dash = dashboard_service.build()
     domains = "、".join(f"{d['label']} {d['score']:.0f}" for d in dash["domains"])
-    summary = (f"整体得分 {dash['overall']:.1f}，掌握 {dash['counts']['done']}/{dash['counts']['total']}。"
+    summary = (f"整体得分 {dash['overall']:.1f}，已掌握 {dash['counts']['done']}/{dash['counts']['total']} 个技术栈。"
                f"各领域得分：{domains}。")
-    learning = (summary + "\n匹配的知识点记录：\n" + ("\n".join(lines) or "缺少记录")
+    learning = (summary + "\n匹配的技术栈记录：\n" + ("\n".join(lines) or "缺少记录")
                 + "\n关联项目：\n" + ("\n".join(projects[:20]) or "缺少记录"))
     return {"kb": kb_text("overall"), "resume": resume, "learning": learning,
             "evidence": evidence, "note": note}
@@ -406,7 +387,7 @@ def _resume_ctx(note: str) -> dict:
 def _calibrate_ctx(kind: str, name: str, domain_label: str, note: str) -> dict:
     return {
         "kb": kb_text("calibrate"),
-        "kind_label": {"tech": "技术栈", "point": "知识点"}.get(kind, "技术栈"),
+        "kind_label": {"tech": "技术栈"}.get(kind, "技术栈"),
         "name": name,
         "domain_label": domain_label,
         "note": note,
@@ -414,16 +395,9 @@ def _calibrate_ctx(kind: str, name: str, domain_label: str, note: str) -> dict:
 
 
 def _resolve_calibrate_target(params: dict) -> tuple[str, str, str, str, int | None]:
-    """把 tech_id / point_id 解析成 (kind, name, domain_label, note, target_id)。"""
-    kind = params.get("kind") or "tech"
+    """把 tech_id 解析成 (kind, name, domain_label, note, target_id)。"""
     note = (params.get("note") or "").strip()[:1000]
-    if kind == "point" and params.get("point_id"):
-        row = point_repo.get(int(params["point_id"]))
-        if not row:
-            raise AIError("知识点不存在", "NOT_FOUND")
-        dom = domain_repo.get(row["domain"])
-        return "point", row["title"], dom["name"] if dom else row["domain"], note, row["id"]
-    if kind == "tech" and params.get("tech_id"):
+    if params.get("tech_id"):
         tech = tech_repo.get(int(params["tech_id"]))
         if not tech:
             raise AIError("技术栈不存在", "NOT_FOUND")
@@ -431,8 +405,8 @@ def _resolve_calibrate_target(params: dict) -> tuple[str, str, str, str, int | N
         return "tech", tech["name"], dom["name"] if dom else tech["domain"], note, tech["id"]
     name = (params.get("name") or "").strip()
     if not name:
-        raise AIError("请选择或填写要评定的对象")
-    return kind, name, params.get("domain_label") or "", note, None
+        raise AIError("请选择或填写要评定的技术栈")
+    return "tech", name, params.get("domain_label") or "", note, None
 
 
 # ---------------------------------------------------------------- 对外接口
@@ -451,8 +425,6 @@ _REASON = {
 def _rule_score(mode: str, ctx: dict):
     """模型不可用时，用系统内的进度分兜底。"""
     try:
-        if mode == "point":
-            return scoring.point_score(int(ctx.get("status") or 0), {})
         data = dashboard_service.build()
         if mode == "tech":
             for t in data["techs"]:
@@ -495,17 +467,13 @@ def _fallback_result(mode: str, ctx: dict, exc: AIError) -> dict:
 
 
 def review(mode: str, params: dict) -> dict:
-    if mode not in ("point", "tech", "domain", "overall", "project", "resume"):
+    if mode not in ("tech", "domain", "overall", "project", "resume"):
         raise AIError("不支持的评估模式", "BAD_MODE")
 
     note = (params.get("note") or "").strip()[:2000]
     target_type, target_id, title = "all", None, "整体岗位匹配度"
 
-    if mode == "point":
-        point_id = int(params.get("point_id") or 0)
-        ctx = _point_ctx(point_id, note)
-        target_type, target_id, title = "point", point_id, ctx["title"]
-    elif mode == "tech":
+    if mode == "tech":
         tech_id = int(params.get("tech_id") or 0)
         ctx = _tech_ctx(tech_id, note)
         target_type, target_id, title = "tech", tech_id, ctx["tech_name"]
@@ -567,7 +535,7 @@ def review(mode: str, params: dict) -> dict:
 
 def stability(mode: str, params: dict, times: int = 3) -> dict:
     """同一输入连跑几次，看分数波动——判断这个分数可不可信。"""
-    if mode not in ("point", "tech", "project", "resume", "overall"):
+    if mode not in ("tech", "project", "resume", "overall"):
         raise AIError("这个模式不支持稳定性测试", "BAD_MODE")
     times = max(2, min(5, int(times or 3)))
     scores, items, degraded = [], [], 0
@@ -634,8 +602,8 @@ def calibrate(params: dict) -> dict:
     result["importance"] = importance
     result["difficulty"] = difficulty
 
-    ai_repo.create("calibrate", "tech" if kind == "tech" else "point",
-                   target_id, name, None, str(result.get("level") or "")[:40], result, MODEL)
+    ai_repo.create("calibrate", "tech", target_id, name, None,
+                   str(result.get("level") or "")[:40], result, MODEL)
     return {"result": result, "raw": raw[:3000], "name": name,
             "kind": kind, "target_id": target_id}
 

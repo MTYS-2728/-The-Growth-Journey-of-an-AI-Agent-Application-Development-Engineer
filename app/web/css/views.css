@@ -1382,3 +1382,74 @@
 }
 .lib-main { position: relative; }
 .lib-tree .lib-node.drop-on { background: #E8F0FF; outline: 1.5px dashed var(--accent, #5B7CFF); }
+
+/* v4.0：项目亮点直接在详情里编辑 */
+.pd-editor {
+  width: 100%; min-height: 240px; resize: vertical;
+  font-size: 13.5px; line-height: 1.8;
+  background: var(--surface-2); border-radius: 9px; padding: 12px 14px;
+}
+.pd-save-hint { margin-top: 6px; font-size: 12px; color: var(--text-3); min-height: 16px; }
+
+/* ==================== v4.0 技术栈：三态进度 + 排序 / 删除 ==================== */
+.tech-card .grow { flex: 1 1 auto; }
+.icon-btn.xs { width: 22px; height: 22px; font-size: 11px; padding: 0; line-height: 1; }
+.icon-btn.danger:hover { color: #B23A55; border-color: #F0B8C4; background: #FDECEF; }
+.icon-btn:disabled { opacity: .35; cursor: default; }
+.tech-card.is-done { border-color: #BFE3D2; }
+.tech-card.is-doing { border-color: #F3DDB3; }
+
+.tech-status {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
+  margin-top: 10px; padding: 3px; border-radius: 9px;
+  background: var(--surface-2, #F3F5FA);
+}
+.ts-btn {
+  border: 0; background: transparent; border-radius: 7px;
+  font-size: 12px; padding: 5px 0; cursor: pointer; color: var(--text-3);
+  transition: background .12s ease, color .12s ease;
+}
+.ts-btn:hover { color: var(--text); }
+.ts-btn.wait.on { background: var(--surface); color: var(--text-2); font-weight: 600; box-shadow: 0 1px 2px rgba(30,40,70,.08); }
+.ts-btn.doing.on { background: #FFF3DC; color: #A96714; font-weight: 600; }
+.ts-btn.done.on { background: #DFF5E8; color: #16784F; font-weight: 600; }
+
+/* 知识库卡片：按编号分层的树形列表 */
+.kb-tree { display: flex; flex-direction: column; gap: 6px; }
+.kb-group { border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px 4px; }
+.kb-group-head { display: flex; align-items: center; gap: 8px; padding: 2px 4px 4px; }
+.kb-no {
+  font-size: 11px; font-weight: 700; color: var(--primary-deep, #3A5BD9);
+  background: #EDF1FF; border-radius: 5px; padding: 1px 6px;
+}
+.kb-title { font-size: 13px; font-weight: 650; color: var(--text); }
+.kb-hint { font-size: 11.5px; color: var(--text-3); margin-left: auto; }
+.kb-row { padding-left: 12px; border-bottom: 0; }
+.kb-file-main .label { font-size: 13px; }
+
+/* v4.0：资料库树形层级更清楚——领域 > 技术栈 > 文件 */
+.lib-node.lib-domain {
+  font-size: 12px; font-weight: 700; color: var(--text-3);
+  letter-spacing: .04em; text-transform: none;
+  padding-top: 10px; padding-bottom: 6px;
+  border-bottom: 1px solid var(--line); border-radius: 0; cursor: pointer;
+}
+.lib-node.lib-domain:hover { background: transparent; color: var(--text); }
+.lib-node.lib-domain .lib-count {
+  margin-left: auto; font-size: 11px; font-weight: 600; color: var(--text-4);
+  background: var(--surface-3, #EEF1F6); border-radius: 99px; padding: 0 6px; line-height: 16px;
+}
+.lib-node.point { font-weight: 600; font-size: 14px; margin-top: 2px; }
+.lib-node.point .ico.tri-ico { color: var(--text-3); }
+/* 技术栈下面的文件列表：缩进 + 左侧引导线，一眼看出从属关系 */
+.lib-node.point + .lib-children {
+  margin: 2px 0 6px 16px; padding-left: 12px;
+  border-left: 1.5px solid var(--line);
+}
+.lib-node.point + .lib-children .lib-node[data-file] {
+  font-size: 13px; font-weight: 400; color: var(--text-2);
+  padding-top: 5px; padding-bottom: 5px;
+}
+.lib-node.point + .lib-children .lib-node[data-file].on { font-weight: 600; }
+.lib-section > .lib-children { padding-left: 4px; }
+.lib-section { margin-bottom: 10px; }

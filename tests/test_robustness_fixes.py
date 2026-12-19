@@ -121,7 +121,7 @@ def test_factory_reset_fails_if_snapshot_fails(isolated, monkeypatch):
     with pytest.raises(OSError):
         backup.reset("factory")
     # 失败即取消，数据还在
-    assert connection.query("SELECT COUNT(*) AS c FROM point")[0]["c"] > 0
+    assert connection.query("SELECT COUNT(*) AS c FROM tech")[0]["c"] > 0
 
 
 # ---------------------------------------------------------------- 输入校验 / 越界

@@ -35,8 +35,3 @@ def get(review_id: int):
     return row
 
 
-def latest_for_point(point_id: int):
-    rows = query("SELECT score, verdict, created_at FROM ai_review"
-                 " WHERE target_type = 'point' AND target_id = ?"
-                 " ORDER BY id DESC LIMIT 1", (point_id,))
-    return dict(rows[0]) if rows else None
