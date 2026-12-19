@@ -194,3 +194,12 @@ def test_open_busy_overlay_never_sticks_forever():
     assert "} catch (err) {" in js[js.index("async function openFile"):js.index("async function refreshAttachments")]
     css = _read("app/web/css/views.css")
     assert ".lib-open-error" in css
+
+
+def test_editor_sanitizes_crashing_html():
+    js = _read("app/web/js/views/library.js")
+    assert "sanitizeEditorMarkdown" in js
+    assert "style\\s*=" in js or "style" in js[js.index("function sanitizeEditorMarkdown"):js.index("function mountEditor")]
+    assert "valueOverride" in js
+    assert "host.dataset.retried" in js, "排版失败要自动降级重试一次"
+    assert "showOpenError" in js

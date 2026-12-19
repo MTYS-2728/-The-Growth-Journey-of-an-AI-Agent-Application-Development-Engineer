@@ -240,15 +240,19 @@ function renderMain(root) {
           bindScrollSpy(root);
         }, 0);
       } catch (err) {
-        // 编辑器排版失败时，旧逻辑会卡在「正在读取文件…」永远不消失
-        host.innerHTML = `<div class="lib-open-error">
-          <div class="ico">!</div>
-          <div>这份文档排版失败：${esc(err && err.message ? err.message : String(err))}</div>
-          <button class="btn sm" data-retry-open>重新打开</button>
-        </div>`;
-        const retry = host.querySelector('[data-retry-open]');
-        if (retry) retry.onclick = () => openFile(root, current.path);
-        toast('文档排版失败，点「重新打开」再试一次', 'err');
+        // 第一次排版失败：把 raw HTML 全部转义成源码再试一次（内容不丢，只是以源码显示）
+        if (!host.dataset.retried) {
+          host.dataset.retried = '1';
+          const escaped = String(current.content || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          try {
+            mountEditor(root, host, escaped);
+            toast('这篇文档里有特殊 HTML 写法，已按源码显示，内容没有改动', 'ok');
+          } catch (err2) {
+            showOpenError(host, root, err2);
+          }
+        } else {
+          showOpenError(host, root, err);
+        }
       } finally {
         hideBusy(root);
       }
@@ -515,20 +519,45 @@ function renderFoot(root) {
   foot.querySelector('#lib-save').onclick = () => save(root);
 }
 
-function mountEditor(root, host) {
+function showOpenError(host, root, err) {
+  host.dataset.retried = '';
+  host.innerHTML = `<div class="lib-open-error">
+    <div class="ico">!</div>
+    <div>这份文档排版失败：${esc(err && err.message ? err.message : String(err))}</div>
+    <button class="btn sm" data-retry-open>重新打开</button>
+  </div>`;
+  const retry = host.querySelector('[data-retry-open]');
+  if (retry) retry.onclick = () => openFile(root, current.path);
+  toast('文档排版失败，点「重新打开」再试一次', 'err');
+}
+
+/* 把会让 Toast UI WYSIWYG 解析崩溃的 raw HTML 标签转义成可见源码，内容不丢 */
+function sanitizeEditorMarkdown(src) {
+  let text = String(src || '');
+  // 只处理带 style 的 HTML 标签（含被 \ 转义的写法）
+  text = text.replace(/(\\)?(<\/?[A-Za-z][^>]*\bstyle\s*=\s*(?:"[^"]*"|'[^']*')[^>]*>)/gi,
+    (whole, slash, tag) => `\\${tag.replace(/</g, '&lt;').replace(/>/g, '&gt;')}`);
+  return text;
+}
+
+function mountEditor(root, host, valueOverride = null) {
   destroyEditor();
   if (!host) return;
   if (!window.toastui) {
     host.innerHTML = '<div class="empty">编辑器没加载成功，请重启程序</div>';
     return;
   }
+  // Toast UI 3.2.2 的 WYSIWYG 会在带 style 属性的 HTML 标签上崩：
+  // 它内部对 style 值做正则匹配后直接取 [1]，匹配不到就抛
+  // "Cannot read properties of null (reading '1')"。这里先把这类标签转义成源码显示。
+  const initialValue = valueOverride !== null ? valueOverride : sanitizeEditorMarkdown(current.content);
   editor = new window.toastui.Editor({
     el: host,
     height: '100%',
     initialEditType: 'wysiwyg',
     hideModeSwitch: true,
     language: 'zh-CN',
-    initialValue: current.content,
+    initialValue,
     usageStatistics: false,
     autofocus: false,
     toolbarItems: [
