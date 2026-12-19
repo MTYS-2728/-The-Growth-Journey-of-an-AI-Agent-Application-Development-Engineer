@@ -19,6 +19,7 @@ let uploadInput = null;
    所以必须在开工前先把提示画出来，否则点下去就是「什么都没发生」的假死。 */
 let openToken = 0;
 let busyTimer = null;
+let busyWatchdog = null;
 let outlineBootTimer = null;
 
 
@@ -51,17 +52,35 @@ function showBusy(root, label, chars, phase) {
       <div class="lib-busy-name">${esc(label)}</div>
       <div class="lib-busy-meta">${chars ? `${fmtChars(chars)} · ` : ''}${esc(phase)}</div>
       <div class="lib-busy-hint">大资料要逐段排版成可编辑内容，稍等一下就好</div>
+      <button class="btn sm" data-cancel-open>取消等待</button>
     </div>`;
+  const cancel = box.querySelector('[data-cancel-open]');
+  if (cancel) {
+    cancel.onclick = () => {
+      openToken += 1;              // 让还在进行中的打开流程作废
+      hideBusy(root);
+      toast('已取消打开', 'ok');
+    };
+  }
 }
 
 function armBusy(root, label) {
   clearTimeout(busyTimer);
+  clearTimeout(busyWatchdog);
   // 小文件 120ms 内就打开完了，别闪一下提示；只有慢的才显示
   busyTimer = setTimeout(() => showBusy(root, label, 0, '正在读取文件…'), 120);
+  // 兜底：任何分支/异常忘了收提示，也不能让用户一直盯着转圈
+  busyWatchdog = setTimeout(() => {
+    const main = root.querySelector('#lib-main');
+    if (!main || !main.querySelector('#lib-busy')) return;
+    hideBusy(root);
+    toast('打开耗时过长，已取消等待；重新点一次这个文件试试', 'err');
+  }, 30000);
 }
 
 function hideBusy(root) {
   clearTimeout(busyTimer);
+  clearTimeout(busyWatchdog);
   const main = root.querySelector('#lib-main');
   if (main) {
     const box = main.querySelector('#lib-busy');
@@ -212,13 +231,27 @@ function renderMain(root) {
     const mount = () => {
       if (!host) return;
       host.innerHTML = '';
-      mountEditor(root, host);
-      // 目录与滚动监听延后一帧：先把正文交到用户手里，别压在首屏上
-      clearTimeout(outlineBootTimer);
-      outlineBootTimer = setTimeout(() => {
-        buildOutline(root);
-        bindScrollSpy(root);
-      }, 0);
+      try {
+        mountEditor(root, host);
+        // 目录与滚动监听延后一帧：先把正文交到用户手里，别压在首屏上
+        clearTimeout(outlineBootTimer);
+        outlineBootTimer = setTimeout(() => {
+          buildOutline(root);
+          bindScrollSpy(root);
+        }, 0);
+      } catch (err) {
+        // 编辑器排版失败时，旧逻辑会卡在「正在读取文件…」永远不消失
+        host.innerHTML = `<div class="lib-open-error">
+          <div class="ico">!</div>
+          <div>这份文档排版失败：${esc(err && err.message ? err.message : String(err))}</div>
+          <button class="btn sm" data-retry-open>重新打开</button>
+        </div>`;
+        const retry = host.querySelector('[data-retry-open]');
+        if (retry) retry.onclick = () => openFile(root, current.path);
+        toast('文档排版失败，点「重新打开」再试一次', 'err');
+      } finally {
+        hideBusy(root);
+      }
     };
     if (big && !busy) {
       // 非切换路径（例如刷新附件）打开大资料时，仍留一个兜底提示
@@ -1045,6 +1078,7 @@ function bindTree(root) {
 async function openFile(root, path) {
   if (!root.querySelector('#lib-main')) return;
   const token = ++openToken;
+  try {
   const isMd = path.toLowerCase().endsWith('.md');
   const dir = path.replace(/\/[^/]+$/, '');
   const meta = fileIndex.find((f) => f.path === path) || {};
@@ -1100,6 +1134,12 @@ async function openFile(root, path) {
 
   const active = root.querySelector('.lib-node[data-file].on') || root.querySelector('.lib-node.on');
   if (active) active.scrollIntoView({ block: 'nearest' });
+  } catch (err) {
+    if (token === openToken) {
+      hideBusy(root);
+      toast('打开失败：' + (err && err.message ? err.message : String(err)), 'err');
+    }
+  }
 }
 
 async function refreshAttachments(root) {

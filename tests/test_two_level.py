@@ -170,3 +170,27 @@ def test_projects_highlights_edit_outside_dialog():
     edit_block = js[js.index("async function editProject"):js.index("async function openDocs")]
     assert "highlights" not in edit_block, "亮点必须在右侧直接编辑，不再塞进弹窗"
     assert "type: 'textarea'" in edit_block
+
+
+# ---------------------------------------------------------------- 打开提示兜底
+def test_open_busy_overlay_never_sticks_forever():
+    js = _read("app/web/js/views/library.js")
+    assert "busyWatchdog" in js
+    assert "30000" in js, "30 秒看门狗强制清掉转圈提示"
+    assert "mountEditor(root, host);" in js
+    assert "data-retry-open" in js, "排版失败要给可见错误与重试按钮"
+    assert "} catch (err) {" in js[js.index("async function openFile"):js.index("async function refreshAttachments")]
+    css = _read("app/web/css/views.css")
+    assert ".lib-open-error" in css
+
+
+# ---------------------------------------------------------------- 打开提示兜底
+def test_open_busy_overlay_never_sticks_forever():
+    js = _read("app/web/js/views/library.js")
+    assert "busyWatchdog" in js
+    assert "30000" in js, "30 秒看门狗强制清掉转圈提示"
+    assert "mountEditor(root, host);" in js
+    assert "data-retry-open" in js, "排版失败要给可见错误与重试按钮"
+    assert "} catch (err) {" in js[js.index("async function openFile"):js.index("async function refreshAttachments")]
+    css = _read("app/web/css/views.css")
+    assert ".lib-open-error" in css

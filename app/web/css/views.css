@@ -1453,3 +1453,28 @@
 .lib-node.point + .lib-children .lib-node[data-file].on { font-weight: 600; }
 .lib-section > .lib-children { padding-left: 4px; }
 .lib-section { margin-bottom: 10px; }
+
+/* 排版失败时的可见错误（不再无限转圈） */
+.lib-open-error {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 12px; padding: 48px 24px; text-align: center;
+  color: var(--text-2); font-size: 14px;
+}
+.lib-open-error .ico {
+  width: 34px; height: 34px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: #FDECEF; color: #B23A55; font-weight: 700; font-size: 18px;
+}
+
+/* 排版失败时的可见错误（不再无限转圈） */
+.lib-open-error {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 12px; padding: 48px 24px; text-align: center;
+  color: var(--text-2); font-size: 14px;
+}
+.lib-open-error .ico {
+  width: 34px; height: 34px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: #FDECEF; color: #B23A55; font-weight: 700; font-size: 18px;
+}
+.lib-busy-card .btn { margin-top: 10px; }

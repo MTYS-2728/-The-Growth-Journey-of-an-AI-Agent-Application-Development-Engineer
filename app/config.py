@@ -8,7 +8,7 @@ from pathlib import Path
 
 APP_NAME = "AgentPath"
 APP_TITLE = "AgentPath · AI Agent 工程师技能清单"
-APP_VERSION = "4.0.0"
+APP_VERSION = "4.0.1"
 DATA_VERSION = 3
 
 
